@@ -1,0 +1,22 @@
+{
+  "bind_addr": "127.0.0.1:4849",
+  "openai_base_url": "https://api.groq.com/openai/v1",
+  "openai_api_key": "YOUR_API_KEY",
+  "openai_model": "openai/gpt-oss-120b",
+  "fallback_models": ["qwen/qwen3.8-27b"],
+  "temperature": 0.2,
+  "max_turns": 8,
+  "history_turns": 6,
+  "shell_timeout_secs": 30,
+  "restrict_workspace": false,
+  "auto_lmem_recall": false,
+  "max_matched_skills": 3,
+  "gateways": {
+    "whatsapp_mcp_server": "whatsapp-mcp",
+    "discord_mcp_server": "discord-bot-mcp",
+    "telegram_bot_token": "",
+    "telegram_allow_from": [],
+    "discord_bot_token": "",
+    "discord_allow_from": []
+  }
+}

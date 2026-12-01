@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <clipPath id="leftEyeClip">
+      <ellipse cx="109" cy="79" rx="13" ry="9" transform="rotate(-7 109 79)"/>
+    </clipPath>
+    <clipPath id="rightEyeClip">
+      <ellipse cx="147" cy="79" rx="13" ry="9" transform="rotate(7 147 79)"/>
+    </clipPath>
+  </defs>
+
+  <rect width="256" height="256" rx="56" fill="#141414"/>
+
+  <!-- Left & right floating arms -->
+  <path d="M84 118 C71 124, 62 158, 63 188 C64 198, 71 200, 76 189 C82 174, 86 146, 84 118 Z" fill="#f3f4f6"/>
+  <path d="M172 118 C185 124, 194 158, 193 188 C192 198, 185 200, 180 189 C174 174, 170 146, 172 118 Z" fill="#e5e7eb"/>
+
+  <!-- Body -->
+  <path d="M87 110 C87 104, 128 104, 128 104 L128 212 C102 210, 86 168, 87 110 Z" fill="#ffffff"/>
+  <path d="M128 104 C128 104, 169 104, 169 110 C170 168, 154 210, 128 212 Z" fill="#ededed"/>
+  <ellipse cx="128" cy="176" rx="18" ry="26" fill="#ffffff" opacity="0.55"/>
+
+  <!-- Head -->
+  <path d="M89 80 C89 50, 108 38, 128 38 L128 100 C104 100, 89 94, 89 80 Z" fill="#ffffff"/>
+  <path d="M128 38 C148 38, 167 50, 167 80 C167 94, 152 100, 128 100 Z" fill="#ededed"/>
+
+  <!-- Visor -->
+  <path d="M97 78 C97 60, 112 56, 128 56 L128 94 C109 94, 97 90, 97 78 Z" fill="#0d0d0d"/>
+  <path d="M128 56 C144 56, 159 60, 159 78 C159 90, 147 94, 128 94 Z" fill="#171717"/>
+
+  <!-- Scanline blue eyes -->
+  <g clip-path="url(#leftEyeClip)">
+    <ellipse cx="109" cy="79" rx="13" ry="9" transform="rotate(-7 109 79)" fill="#073b66"/>
+    <path d="M94 72 H124 M94 75 H124 M94 78 H124 M94 81 H124 M94 84 H124 M94 87 H124" stroke="#1da1f2" stroke-width="1.8"/>
+  </g>
+  <g clip-path="url(#rightEyeClip)">
+    <ellipse cx="147" cy="79" rx="13" ry="9" transform="rotate(7 147 79)" fill="#073b66"/>
+    <path d="M132 72 H162 M132 75 H162 M132 78 H162 M132 81 H162 M132 84 H162 M132 87 H162" stroke="#1da1f2" stroke-width="1.8"/>
+  </g>
+</svg>

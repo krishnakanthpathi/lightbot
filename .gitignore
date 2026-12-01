@@ -1,0 +1,8 @@
+/target/
+.env
+.env.*
+config.json
+mcp_config.json
+sessions/
+*.log
+.DS_Store
