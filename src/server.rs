@@ -59,11 +59,13 @@ pub async fn serve(agent: Arc<Agent>, gateways: Arc<GatewayRouter>, bind_addr: &
 }
 
 async fn health(State(st): State<AppState>) -> Json<Value> {
+    let cfg = st.agent.config_snapshot().await;
     Json(json!({
         "status": "ok",
         "service": "lightbot",
         "version": env!("CARGO_PKG_VERSION"),
-        "model": st.agent.config().openai_model,
+        "model": cfg.openai_model,
+        "endpoint": cfg.openai_base_url,
         "mcp": mcp_status_json(st.agent.tools()),
         "gateways": st.gateways.status(),
     }))

@@ -13,7 +13,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info};
 
 const RESET_PHRASES: &[&str] = &[
@@ -50,8 +50,8 @@ pub struct AgentReply {
 
 /// Core agent orchestrating skills, memory, LLM calls, and strict tool execution.
 pub struct Agent {
-    config: AppConfig,
-    llm: LlmClient,
+    config: RwLock<AppConfig>,
+    llm: RwLock<LlmClient>,
     skills: SkillRegistry,
     tools: Arc<ToolRegistry>,
     sessions: Mutex<HashMap<String, Vec<ChatMessage>>>,
@@ -65,8 +65,8 @@ impl Agent {
         tools: Arc<ToolRegistry>,
     ) -> Self {
         Self {
-            config,
-            llm,
+            config: RwLock::new(config),
+            llm: RwLock::new(llm),
             skills,
             tools,
             sessions: Mutex::new(HashMap::new()),
@@ -81,19 +81,57 @@ impl Agent {
         &self.skills
     }
 
-    pub fn config(&self) -> &AppConfig {
-        &self.config
+    pub async fn config_snapshot(&self) -> AppConfig {
+        self.config.read().await.clone()
+    }
+
+    pub async fn update_llm_field(&self, key: &str, value: &str) -> Result<AppConfig> {
+        let mut cfg = self.config.write().await;
+        cfg.set_field(key, value)?;
+        let updated = cfg.clone();
+        drop(cfg);
+        self.sync_llm(&updated).await?;
+        Ok(updated)
+    }
+
+    pub async fn apply_preset(&self, preset: &str) -> Result<(String, AppConfig)> {
+        let mut cfg = self.config.write().await;
+        let desc = cfg.apply_preset(preset)?;
+        let updated = cfg.clone();
+        drop(cfg);
+        self.sync_llm(&updated).await?;
+        Ok((desc.to_string(), updated))
+    }
+
+    pub async fn save_config(&self) -> Result<PathBuf> {
+        let cfg = self.config.read().await;
+        cfg.save()
+    }
+
+    async fn sync_llm(&self, cfg: &AppConfig) -> Result<()> {
+        let next = LlmClient::new(
+            cfg.openai_base_url.clone(),
+            cfg.openai_api_key.clone(),
+            cfg.openai_model.clone(),
+            cfg.fallback_models.clone(),
+            cfg.temperature,
+        )?;
+        *self.llm.write().await = next;
+        Ok(())
     }
 
     /// Clear short-term history for one session and remove its session log.
     pub async fn reset_session(&self, session_id: &str) {
         self.sessions.lock().await.remove(session_id);
-        let path = self.session_path(session_id);
+        let path = self.session_path(session_id).await;
         let _ = fs::remove_file(path);
     }
 
     /// Execute one user prompt inside `session_id` with full tool loop.
     pub async fn run(&self, session_id: &str, source: &str, prompt: &str) -> Result<AgentReply> {
+        let cfg = self.config.read().await.clone();
+        let llm = self.llm.read().await.clone();
+
         let trimmed = prompt.trim();
         let lower = trimmed.to_lowercase();
         if RESET_PHRASES.contains(&lower.as_str()) {
@@ -101,17 +139,17 @@ impl Agent {
             return Ok(AgentReply {
                 session_id: session_id.to_string(),
                 source: source.to_string(),
-                model: self.llm.primary_model.clone(),
+                model: llm.primary_model.clone(),
                 output: "Conversation context cleared. Starting fresh.".to_string(),
                 tools_used: Vec::new(),
                 turns: 0,
             });
         }
 
-        let history = self.load_or_get_history(session_id).await;
-        let system_prompt = self.compile_system_prompt(trimmed);
+        let history = self.load_or_get_history(session_id, &cfg).await;
+        let system_prompt = self.compile_system_prompt(trimmed, &cfg);
 
-        let user_content = if self.config.auto_lmem_recall {
+        let user_content = if cfg.auto_lmem_recall {
             let recalled = auto_recall_lmem(trimmed).await;
             if recalled.is_empty() {
                 trimmed.to_string()
@@ -129,13 +167,13 @@ impl Agent {
 
         let tool_defs = self.tools.all_definitions();
         let mut tools_used = Vec::new();
-        let mut used_model = self.llm.primary_model.clone();
+        let mut used_model = llm.primary_model.clone();
         let mut final_output = String::new();
         let mut turns = 0usize;
 
-        for turn in 0..self.config.max_turns {
+        for turn in 0..cfg.max_turns {
             turns = turn + 1;
-            let (model_name, reply_msg) = self.llm.complete(&messages, &tool_defs).await?;
+            let (model_name, reply_msg) = llm.complete(&messages, &tool_defs).await?;
             used_model = model_name;
 
             let calls = reply_msg.tool_calls.clone().unwrap_or_default();
@@ -169,8 +207,7 @@ impl Agent {
         }
 
         if final_output.is_empty() {
-            // Synthesize final answer without tools if max_turns hit.
-            let (model_name, summary) = self.llm.complete(&messages, &[]).await?;
+            let (model_name, summary) = llm.complete(&messages, &[]).await?;
             used_model = model_name;
             final_output = summary.content.unwrap_or_default().trim().to_string();
         }
@@ -180,16 +217,20 @@ impl Agent {
         }
 
         if !final_output.is_empty() {
-            self.append_history(session_id, trimmed, &final_output).await;
-            self.persist_turn(TurnRecord {
-                timestamp: Utc::now().to_rfc3339(),
-                session_id: session_id.to_string(),
-                source: source.to_string(),
-                model: used_model.clone(),
-                user: trimmed.to_string(),
-                assistant: final_output.clone(),
-                tools_used: tools_used.clone(),
-            });
+            self.append_history(session_id, trimmed, &final_output, cfg.history_turns)
+                .await;
+            self.persist_turn(
+                &cfg,
+                TurnRecord {
+                    timestamp: Utc::now().to_rfc3339(),
+                    session_id: session_id.to_string(),
+                    source: source.to_string(),
+                    model: used_model.clone(),
+                    user: trimmed.to_string(),
+                    assistant: final_output.clone(),
+                    tools_used: tools_used.clone(),
+                },
+            );
         }
 
         info!(session = %session_id, source = %source, model = %used_model, turns, tools = ?tools_used, "Turn completed");
@@ -204,49 +245,66 @@ impl Agent {
         })
     }
 
-    fn compile_system_prompt(&self, prompt: &str) -> String {
+    fn compile_system_prompt(&self, prompt: &str, cfg: &AppConfig) -> String {
         let skill_block = self
             .skills
-            .compile_for_prompt(prompt, self.config.max_matched_skills);
+            .compile_for_prompt(prompt, cfg.max_matched_skills);
         if skill_block.is_empty() {
-            self.config.system_prompt.clone()
+            cfg.system_prompt.clone()
         } else {
-            format!("{}\n\n{}", self.config.system_prompt, skill_block)
+            format!("{}\n\n{}", cfg.system_prompt, skill_block)
         }
     }
 
-    async fn load_or_get_history(&self, session_id: &str) -> Vec<ChatMessage> {
+    async fn load_or_get_history(&self, session_id: &str, cfg: &AppConfig) -> Vec<ChatMessage> {
         let mut guard = self.sessions.lock().await;
         if let Some(existing) = guard.get(session_id) {
             return existing.clone();
         }
-        let loaded = self.read_history_from_disk(session_id);
+        let loaded = self.read_history_from_disk(session_id, cfg);
         guard.insert(session_id.to_string(), loaded.clone());
         loaded
     }
 
-    async fn append_history(&self, session_id: &str, user: &str, assistant: &str) {
+    async fn append_history(
+        &self,
+        session_id: &str,
+        user: &str,
+        assistant: &str,
+        history_turns: usize,
+    ) {
         let mut guard = self.sessions.lock().await;
         let entry = guard.entry(session_id.to_string()).or_default();
         entry.push(ChatMessage::user(user));
         entry.push(ChatMessage::assistant(assistant));
-        let max_msgs = self.config.history_turns.saturating_mul(2);
+        let max_msgs = history_turns.saturating_mul(2);
         if max_msgs > 0 && entry.len() > max_msgs {
             let drain_count = entry.len() - max_msgs;
             entry.drain(0..drain_count);
         }
     }
 
-    fn session_path(&self, session_id: &str) -> PathBuf {
-        let safe: String = session_id
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-            .collect();
-        self.config.sessions_dir().join(format!("{safe}.jsonl"))
+    async fn session_path(&self, session_id: &str) -> PathBuf {
+        let cfg = self.config.read().await;
+        Self::session_path_for(&cfg, session_id)
     }
 
-    fn read_history_from_disk(&self, session_id: &str) -> Vec<ChatMessage> {
-        let path = self.session_path(session_id);
+    fn session_path_for(cfg: &AppConfig, session_id: &str) -> PathBuf {
+        let safe: String = session_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        cfg.sessions_dir().join(format!("{safe}.jsonl"))
+    }
+
+    fn read_history_from_disk(&self, session_id: &str, cfg: &AppConfig) -> Vec<ChatMessage> {
+        let path = Self::session_path_for(cfg, session_id);
         let Ok(raw) = fs::read_to_string(path) else {
             return Vec::new();
         };
@@ -254,8 +312,8 @@ impl Agent {
             .lines()
             .filter_map(|line| serde_json::from_str::<TurnRecord>(line).ok())
             .collect();
-        if records.len() > self.config.history_turns {
-            let keep_from = records.len() - self.config.history_turns;
+        if records.len() > cfg.history_turns {
+            let keep_from = records.len() - cfg.history_turns;
             records = records.split_off(keep_from);
         }
         let mut msgs = Vec::with_capacity(records.len() * 2);
@@ -266,8 +324,8 @@ impl Agent {
         msgs
     }
 
-    fn persist_turn(&self, record: TurnRecord) {
-        let path = self.session_path(&record.session_id);
+    fn persist_turn(&self, cfg: &AppConfig, record: TurnRecord) {
+        let path = Self::session_path_for(cfg, &record.session_id);
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }

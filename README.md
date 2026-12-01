@@ -14,26 +14,31 @@ cargo build --release
 ## Quick Commands
 
 ```bash
-# Show EVE-inspired mascot banner & version
-./target/release/lightbot version
+# Show EVE-inspired mascot banner & active config summary
+lightbot
+
+# View or update configuration (url, model, key, presets)
+lightbot config
+lightbot config preset groq       # or: ollama | openrouter
+lightbot config set key YOUR_KEY
 
 # List loaded native + MCP tools (reads ~/.maxi/mcp_config.json automatically if present)
-./target/release/lightbot tools
+lightbot tools
 
 # List loaded skills
-./target/release/lightbot skills
+lightbot skills
 
 # Check gateway readiness
-./target/release/lightbot gateway status
+lightbot gateway status
 
 # Run one prompt (fast dry test without MCP)
-./target/release/lightbot --no-mcp run "List files in the workspace"
+lightbot --no-mcp run "List files in the workspace"
 
-# Interactive REPL
-./target/release/lightbot chat
+# Interactive REPL (supports /config, /model, /url, /key, /preset, /save, /reset)
+lightbot chat
 
 # Start local HTTP API + Telegram polling (if TELEGRAM_BOT_TOKEN is set)
-./target/release/lightbot serve
+lightbot serve
 ```
 
 ## Parts Roadmap

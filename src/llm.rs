@@ -171,13 +171,13 @@ impl LlmClient {
                 match self.call_once(&model, messages, tools).await {
                     Ok(msg) => return Ok((model, msg)),
                     Err(err) => {
-                        let msg_str = err.to_string();
+                        let msg_str = format!("{err:#}");
                         let retryable = msg_str.contains("429")
                             || msg_str.contains("502")
                             || msg_str.contains("503")
                             || msg_str.contains("504")
                             || msg_str.contains("timed out");
-                        warn!(model = %model, attempt, error = %msg_str, "LLM request failed");
+                        warn!(model = %model, url = %self.base_url, attempt, error = %msg_str, "LLM request failed");
                         last_err = err;
                         if retryable && attempt == 0 {
                             sleep(Duration::from_millis(600)).await;
@@ -197,7 +197,12 @@ impl LlmClient {
         messages: &[ChatMessage],
         tools: &[ToolDefinition],
     ) -> Result<ChatMessage> {
-        let url = format!("{}/chat/completions", self.base_url);
+        let base = self.base_url.trim_end_matches('/');
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else {
+            format!("{base}/chat/completions")
+        };
         let body = ChatRequest {
             model,
             messages,
@@ -212,7 +217,10 @@ impl LlmClient {
             req = req.bearer_auth(&self.api_key);
         }
 
-        let resp = req.send().await.context("HTTP request to LLM failed")?;
+        let resp = req
+            .send()
+            .await
+            .with_context(|| format!("Failed connecting to {url} (model '{model}')"))?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
