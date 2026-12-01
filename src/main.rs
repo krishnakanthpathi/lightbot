@@ -9,8 +9,9 @@ mod mcp;
 mod server;
 mod skills;
 mod tools;
+mod tui;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, AgentEvent, AgentReply};
 use crate::config::{mask_secret, AppConfig};
 use crate::gateway::GatewayRouter;
 use crate::llm::LlmClient;
@@ -19,9 +20,13 @@ use crate::skills::SkillRegistry;
 use crate::tools::ToolRegistry;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
@@ -61,8 +66,16 @@ enum Commands {
         #[arg(long)]
         send: Option<String>,
     },
-    /// Interactive terminal chat REPL
+    /// Interactive chat (launches full-screen TUI on interactive TTY; use --plain for line mode)
     Chat {
+        #[arg(short, long, default_value = "cli:repl")]
+        session: String,
+        /// Use plain inline terminal REPL instead of full-screen TUI
+        #[arg(long)]
+        plain: bool,
+    },
+    /// Launch full-screen Ratatui TUI chat interface
+    Tui {
         #[arg(short, long, default_value = "cli:repl")]
         session: String,
     },
@@ -116,13 +129,6 @@ enum GatewayCmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("lightbot=info")),
-        )
-        .with_target(false)
-        .init();
-
     let cli = Cli::parse();
     let use_color = brand::should_use_color(cli.no_color);
     let mut cfg = AppConfig::load(cli.config.as_deref())?;
@@ -130,9 +136,19 @@ async fn main() -> Result<()> {
     let Some(command) = cli.command else {
         let info = banner_info(&cfg, None, None);
         println!("{}\n", brand::render_banner(use_color, &info));
-        println!("Commands: chat | run \"<prompt>\" | config | serve | tools | skills | gateway status | version");
+        println!("Commands: chat | tui | run \"<prompt>\" | config | serve | tools | skills | gateway status | version");
         return Ok(());
     };
+
+    let will_run_tui = match &command {
+        Commands::Tui { .. } => true,
+        Commands::Chat { plain, .. } => {
+            !*plain && io::stdin().is_terminal() && io::stdout().is_terminal()
+        }
+        _ => false,
+    };
+
+    init_logging(&cfg, will_run_tui);
 
     match command {
         Commands::Version => {
@@ -172,9 +188,8 @@ async fn main() -> Result<()> {
             session,
             send,
         } => {
-            match agent.run(&session, "cli", &prompt).await {
+            match run_inline_stream(&agent, &session, "cli", &prompt).await {
                 Ok(reply) => {
-                    println!("{}", reply.output);
                     if let Some(target_spec) = send {
                         let Some((chan, dest)) = target_spec.split_once(':') else {
                             anyhow::bail!("--send must be formatted as channel:target");
@@ -190,8 +205,15 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Chat { session } => {
-            run_chat_repl(&agent, &cfg, &tools, &session, use_color).await?;
+        Commands::Chat { session, plain } => {
+            if !plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
+                tui::run_tui(agent, session).await?;
+            } else {
+                run_chat_repl(&agent, &cfg, &tools, &session, use_color).await?;
+            }
+        }
+        Commands::Tui { session } => {
+            tui::run_tui(agent, session).await?;
         }
         Commands::Serve { bind } => {
             if let Some(tg) = gateways.telegram().cloned() {
@@ -342,8 +364,8 @@ async fn run_chat_repl(
             }
         }
 
-        match agent.run(session, "cli", trimmed).await {
-            Ok(reply) => println!("\n{}\n", reply.output),
+        match run_inline_stream(agent, session, "cli", trimmed).await {
+            Ok(_) => println!(),
             Err(e) => {
                 let snap = agent.config_snapshot().await;
                 eprintln!("\nError: {e:#}");
@@ -449,5 +471,138 @@ async fn handle_repl_command(agent: &Arc<Agent>, tools: &Arc<ToolRegistry>, cmd:
             println!("Unknown slash command '{op}'. Type /help for commands.\n");
             true
         }
+    }
+}
+
+fn init_logging(cfg: &AppConfig, to_file_only: bool) {
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("lightbot=info"));
+    if to_file_only {
+        let _ = std::fs::create_dir_all(&cfg.home_dir);
+        let log_path = cfg.home_dir.join("lightbot.log");
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(Mutex::new(file))
+                .try_init();
+        }
+    } else {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_target(false)
+            .try_init();
+    }
+}
+
+/// Ollama-style inline loading spinner + live token streaming for `run` and `--plain` REPL.
+async fn run_inline_stream(
+    agent: &Arc<Agent>,
+    session: &str,
+    source: &str,
+    prompt: &str,
+) -> Result<AgentReply> {
+    let is_tty = io::stderr().is_terminal();
+    let spinner_active = Arc::new(AtomicBool::new(is_tty));
+    let spinner_label = Arc::new(Mutex::new("Thinking…".to_string()));
+
+    let spin_flag = Arc::clone(&spinner_active);
+    let spin_lbl = Arc::clone(&spinner_label);
+    let spinner_task = tokio::spawn(async move {
+        const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        let started = Instant::now();
+        let mut idx = 0usize;
+        while spin_flag.load(Ordering::Relaxed) {
+            let lbl = spin_lbl.lock().map(|g| g.clone()).unwrap_or_default();
+            let secs = started.elapsed().as_secs_f32();
+            eprint!("\r\x1b[2K\x1b[96m{}\x1b[0m {} ({secs:.1}s)", FRAMES[idx], lbl);
+            let _ = io::stderr().flush();
+            idx = (idx + 1) % FRAMES.len();
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    });
+
+    let mut streamed_any = false;
+    let res = agent
+        .run_with_events(session, source, prompt, |ev| match ev {
+            AgentEvent::Thinking { turn, model } => {
+                if !streamed_any {
+                    if let Ok(mut g) = spinner_label.lock() {
+                        *g = if turn > 1 {
+                            format!("Thinking (step {turn}, {model})…")
+                        } else {
+                            format!("Thinking ({model})…")
+                        };
+                    }
+                    spinner_active.store(is_tty, Ordering::Relaxed);
+                }
+            }
+            AgentEvent::ReasoningDelta => {
+                if !streamed_any {
+                    if let Ok(mut g) = spinner_label.lock() {
+                        *g = "Reasoning…".to_string();
+                    }
+                }
+            }
+            AgentEvent::ToolStart { name, args_preview } => {
+                spinner_active.store(false, Ordering::Relaxed);
+                if is_tty {
+                    eprint!("\r\x1b[2K");
+                }
+                eprintln!("\x1b[90m⚙ {name}({args_preview})\x1b[0m");
+                if let Ok(mut g) = spinner_label.lock() {
+                    *g = format!("Running {name}…");
+                }
+                spinner_active.store(is_tty, Ordering::Relaxed);
+            }
+            AgentEvent::ToolEnd {
+                name,
+                ok,
+                duration_ms,
+                ..
+            } => {
+                spinner_active.store(false, Ordering::Relaxed);
+                if is_tty {
+                    eprint!("\r\x1b[2K");
+                }
+                let badge = if ok { "\x1b[32m✓\x1b[0m" } else { "\x1b[31m✗\x1b[0m" };
+                eprintln!("  {name} {badge} {duration_ms}ms");
+            }
+            AgentEvent::TokenDelta(chunk) => {
+                if !streamed_any {
+                    spinner_active.store(false, Ordering::Relaxed);
+                    if is_tty {
+                        eprint!("\r\x1b[2K");
+                        let _ = io::stderr().flush();
+                    }
+                    streamed_any = true;
+                }
+                print!("{chunk}");
+                let _ = io::stdout().flush();
+            }
+        })
+        .await;
+
+    spinner_active.store(false, Ordering::Relaxed);
+    spinner_task.abort();
+    if is_tty && !streamed_any {
+        eprint!("\r\x1b[2K");
+        let _ = io::stderr().flush();
+    }
+
+    match res {
+        Ok(reply) => {
+            if !streamed_any && !reply.output.is_empty() {
+                println!("{}", reply.output);
+            } else if streamed_any {
+                println!();
+            }
+            Ok(reply)
+        }
+        Err(e) => Err(e),
     }
 }

@@ -2,7 +2,7 @@
 
 use std::io::IsTerminal;
 
-const EVE_SPRITE: &[&str] = &[
+pub const EVE_SPRITE: &[&str] = &[
     ".........WWWWWWWW.........",
     ".......WWWWWWWWWWWW.......",
     ".....WWWWWVVVVVVWWWWW.....",
@@ -23,7 +23,7 @@ const EVE_SPRITE: &[&str] = &[
     "..........WWWWWW..........",
 ];
 
-fn palette_rgb(ch: char) -> Option<(u8, u8, u8)> {
+pub fn palette_rgb(ch: char) -> Option<(u8, u8, u8)> {
     match ch {
         'W' => Some((255, 255, 255)), // glossy white
         'S' => Some((225, 229, 236)), // soft white shading

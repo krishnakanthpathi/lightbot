@@ -34,8 +34,10 @@ lightbot gateway status
 # Run one prompt (fast dry test without MCP)
 lightbot --no-mcp run "List files in the workspace"
 
-# Interactive REPL (supports /config, /model, /url, /key, /preset, /save, /reset)
+# Interactive TUI (default on interactive terminal; use --plain for inline streaming REPL)
 lightbot chat
+lightbot tui
+lightbot chat --plain
 
 # Start local HTTP API + Telegram polling (if TELEGRAM_BOT_TOKEN is set)
 lightbot serve

@@ -1,7 +1,7 @@
 //! Deterministic agent loop with per-session JSONL sliding history.
 
 use crate::config::AppConfig;
-use crate::llm::{parse_tool_arguments, ChatMessage, LlmClient};
+use crate::llm::{parse_tool_arguments, ChatMessage, LlmClient, StreamDelta};
 use crate::skills::SkillRegistry;
 use crate::tools::{auto_recall_lmem, ToolRegistry};
 use anyhow::Result;
@@ -13,6 +13,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info};
 
@@ -46,6 +47,27 @@ pub struct AgentReply {
     pub output: String,
     pub tools_used: Vec<String>,
     pub turns: usize,
+}
+
+/// Live streaming events emitted during `Agent::run_with_events`.
+#[derive(Debug, Clone)]
+pub enum AgentEvent {
+    Thinking {
+        turn: usize,
+        model: String,
+    },
+    ReasoningDelta,
+    TokenDelta(String),
+    ToolStart {
+        name: String,
+        args_preview: String,
+    },
+    ToolEnd {
+        name: String,
+        ok: bool,
+        duration_ms: u128,
+        summary: String,
+    },
 }
 
 /// Core agent orchestrating skills, memory, LLM calls, and strict tool execution.
@@ -129,6 +151,20 @@ impl Agent {
 
     /// Execute one user prompt inside `session_id` with full tool loop.
     pub async fn run(&self, session_id: &str, source: &str, prompt: &str) -> Result<AgentReply> {
+        self.run_with_events(session_id, source, prompt, |_| {}).await
+    }
+
+    /// Execute one user prompt while streaming live thinking, tool, and token events.
+    pub async fn run_with_events<F>(
+        &self,
+        session_id: &str,
+        source: &str,
+        prompt: &str,
+        mut on_event: F,
+    ) -> Result<AgentReply>
+    where
+        F: FnMut(AgentEvent),
+    {
         let cfg = self.config.read().await.clone();
         let llm = self.llm.read().await.clone();
 
@@ -136,11 +172,13 @@ impl Agent {
         let lower = trimmed.to_lowercase();
         if RESET_PHRASES.contains(&lower.as_str()) {
             self.reset_session(session_id).await;
+            let msg = "Conversation context cleared. Starting fresh.".to_string();
+            on_event(AgentEvent::TokenDelta(msg.clone()));
             return Ok(AgentReply {
                 session_id: session_id.to_string(),
                 source: source.to_string(),
                 model: llm.primary_model.clone(),
-                output: "Conversation context cleared. Starting fresh.".to_string(),
+                output: msg,
                 tools_used: Vec::new(),
                 turns: 0,
             });
@@ -173,7 +211,17 @@ impl Agent {
 
         for turn in 0..cfg.max_turns {
             turns = turn + 1;
-            let (model_name, reply_msg) = llm.complete(&messages, &tool_defs).await?;
+            on_event(AgentEvent::Thinking {
+                turn: turns,
+                model: llm.primary_model.clone(),
+            });
+
+            let (model_name, reply_msg) = llm
+                .complete_stream(&messages, &tool_defs, |delta| match delta {
+                    StreamDelta::Reasoning(_) => on_event(AgentEvent::ReasoningDelta),
+                    StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
+                })
+                .await?;
             used_model = model_name;
 
             let calls = reply_msg.tool_calls.clone().unwrap_or_default();
@@ -192,6 +240,13 @@ impl Agent {
                 };
                 tools_used.push(tool_name.clone());
 
+                let args_preview = compact_preview(&call.function.arguments, 60);
+                on_event(AgentEvent::ToolStart {
+                    name: tool_name.clone(),
+                    args_preview,
+                });
+                let started = Instant::now();
+
                 let tool_result = match parse_tool_arguments(&call.function.arguments) {
                     Ok(args) => {
                         debug!(turn = turns, tool = %tool_name, "Executing tool");
@@ -201,19 +256,37 @@ impl Agent {
                         format!("ValidationError for '{tool_name}': {e}. Pass a valid JSON object matching the tool schema.")
                     }
                 };
+                let ok = !tool_result.starts_with("ToolError")
+                    && !tool_result.starts_with("ValidationError");
+                on_event(AgentEvent::ToolEnd {
+                    name: tool_name.clone(),
+                    ok,
+                    duration_ms: started.elapsed().as_millis(),
+                    summary: compact_preview(&tool_result, 80),
+                });
 
                 messages.push(ChatMessage::tool_result(call_id, tool_name, tool_result));
             }
         }
 
         if final_output.is_empty() {
-            let (model_name, summary) = llm.complete(&messages, &[]).await?;
+            on_event(AgentEvent::Thinking {
+                turn: turns + 1,
+                model: llm.primary_model.clone(),
+            });
+            let (model_name, summary) = llm
+                .complete_stream(&messages, &[], |delta| match delta {
+                    StreamDelta::Reasoning(_) => on_event(AgentEvent::ReasoningDelta),
+                    StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
+                })
+                .await?;
             used_model = model_name;
             final_output = summary.content.unwrap_or_default().trim().to_string();
         }
 
         if final_output.is_empty() && !tools_used.is_empty() {
             final_output = "Done. Action completed.".to_string();
+            on_event(AgentEvent::TokenDelta(final_output.clone()));
         }
 
         if !final_output.is_empty() {
@@ -337,6 +410,19 @@ impl Agent {
     }
 }
 
+fn compact_preview(raw: &str, max_chars: usize) -> String {
+    let single_line: String = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if single_line.chars().count() <= max_chars {
+        single_line
+    } else {
+        let head: String = single_line.chars().take(max_chars).collect();
+        format!("{head}…")
+    }
+}
+
 /// Helper JSON summary for health/tools inspections.
 pub fn mcp_status_json(tools: &ToolRegistry) -> serde_json::Value {
     json!({
@@ -430,5 +516,65 @@ mod tests {
         assert_eq!(reply.output, "Verified: note.txt says rust agent ready.");
         assert_eq!(reply.tools_used, vec!["read_file"]);
         assert_eq!(reply.turns, 2);
+    }
+
+    #[tokio::test]
+    async fn streams_sse_tokens_live_to_event_listener() {
+        use axum::http::header;
+
+        let dir = tempdir().unwrap();
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|| async {
+                let sse = concat!(
+                    "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"LightBot!\"}}]}\n\n",
+                    "data: [DONE]\n\n"
+                );
+                ([(header::CONTENT_TYPE, "text/event-stream")], sse)
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let mut cfg = AppConfig::default();
+        cfg.home_dir = dir.path().join("home");
+        cfg.workspace_dir = dir.path().to_path_buf();
+        cfg.openai_base_url = format!("http://{addr}");
+        cfg.openai_api_key = "test-key".to_string();
+        cfg.openai_model = "mock-sse".to_string();
+
+        let llm = LlmClient::new(
+            cfg.openai_base_url.clone(),
+            cfg.openai_api_key.clone(),
+            cfg.openai_model.clone(),
+            vec![],
+            0.0,
+        )
+        .unwrap();
+        let mcp = Arc::new(crate::mcp::McpManager::default());
+        let tools = Arc::new(ToolRegistry::new(cfg.clone(), mcp).unwrap());
+        let skills = SkillRegistry::load(&cfg.workspace_dir, &[]);
+        let agent = Agent::new(cfg, llm, skills, tools);
+
+        let mut tokens = Vec::new();
+        let mut saw_reasoning = false;
+        let reply = agent
+            .run_with_events("sse-session", "test", "hi", |ev| match ev {
+                AgentEvent::ReasoningDelta => saw_reasoning = true,
+                AgentEvent::TokenDelta(tok) => tokens.push(tok),
+                _ => {}
+            })
+            .await
+            .unwrap();
+
+        assert!(saw_reasoning);
+        assert_eq!(tokens, vec!["Hello ", "LightBot!"]);
+        assert_eq!(reply.output, "Hello LightBot!");
     }
 }
