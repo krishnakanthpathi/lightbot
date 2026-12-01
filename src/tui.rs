@@ -1,7 +1,7 @@
 //! Interactive OpenCode / Gemini CLI-inspired Ratatui TUI for LightBot.
 
 use crate::agent::{Agent, AgentEvent, AgentReply};
-use crate::brand::EVE_BRAILLE;
+use crate::brand::MASCOT_ROWS;
 use crate::config::mask_secret;
 use anyhow::Result;
 use crossterm::{
@@ -717,11 +717,12 @@ fn draw_header(
 ) {
     let white = Color::Rgb(248, 248, 242);
     let stone = Color::Rgb(117, 113, 94);
+    let blue_eyes = Color::Rgb(45, 168, 255);
     let blue_attn = Color::Rgb(102, 217, 239);
 
     let line = Line::from(vec![
         Span::styled("( ", Style::default().fg(white)),
-        Span::styled("● ●", Style::default().fg(white).add_modifier(Modifier::BOLD)),
+        Span::styled("● ●", Style::default().fg(blue_eyes).add_modifier(Modifier::BOLD)),
         Span::styled(" ) ", Style::default().fg(white)),
         Span::styled(
             format!("LightBot v{}", env!("CARGO_PKG_VERSION")),
@@ -897,14 +898,22 @@ fn build_eve_welcome_lines(cfg: &crate::config::AppConfig) -> Vec<Line<'static>>
     let white = Color::Rgb(248, 248, 242);
     let stone = Color::Rgb(117, 113, 94);
     let soft = Color::Rgb(207, 207, 194);
-    let blue = Color::Rgb(102, 217, 239);
+    let blue = Color::Rgb(45, 168, 255);
 
     let mut out = Vec::new();
-    for row in EVE_BRAILLE {
-        out.push(Line::from(Span::styled(
-            (*row).to_string(),
-            Style::default().fg(white),
-        )));
+    for row in MASCOT_ROWS {
+        if row.eyes.is_empty() {
+            out.push(Line::from(Span::styled(
+                row.left.to_string(),
+                Style::default().fg(white),
+            )));
+        } else {
+            out.push(Line::from(vec![
+                Span::styled(row.left.to_string(), Style::default().fg(white)),
+                Span::styled(row.eyes.to_string(), Style::default().fg(blue)),
+                Span::styled(row.right.to_string(), Style::default().fg(white)),
+            ]));
+        }
     }
     out.push(Line::raw(""));
     out.push(Line::from(vec![

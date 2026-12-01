@@ -1,22 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
-  <rect width="256" height="256" rx="52" fill="#1e1f1c"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 320" fill="none">
+  <defs>
+    <clipPath id="leftEye">
+      <ellipse cx="107" cy="91" rx="16" ry="11" transform="rotate(-10 107 91)"/>
+    </clipPath>
+    <clipPath id="rightEye">
+      <ellipse cx="149" cy="91" rx="16" ry="11" transform="rotate(10 149 91)"/>
+    </clipPath>
+  </defs>
+
+  <rect width="256" height="320" rx="48" fill="#141414"/>
 
   <!-- Head -->
-  <g transform="translate(124,74) rotate(-6)">
-    <ellipse cx="0" cy="0" rx="56" ry="42" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5"/>
-    <path d="M-38 4 C-38 -20, 38 -20, 38 4 C38 25, 22 30, 0 30 C-22 30, -38 25, -38 4 Z" fill="#0d0d0d"/>
-    <ellipse cx="-16" cy="4" rx="10" ry="7" transform="rotate(8 -16 4)" fill="#f8f8f2"/>
-    <ellipse cx="16" cy="4" rx="10" ry="7" transform="rotate(-8 16 4)" fill="#f8f8f2"/>
+  <path d="M72 95 C72 52, 98 34, 128 34 L128 134 C94 134, 72 122, 72 95 Z" fill="#ffffff"/>
+  <path d="M128 34 C158 34, 184 52, 184 95 C184 122, 162 134, 128 134 Z" fill="#f1f1f1"/>
+
+  <!-- Dark Visor -->
+  <path d="M84 93 C84 68, 104 59, 128 59 L128 122 C100 122, 84 114, 84 93 Z" fill="#0d0d0d"/>
+  <path d="M128 59 C152 59, 172 68, 172 93 C172 114, 156 122, 128 122 Z" fill="#161616"/>
+
+  <!-- Blue Scanline Eyes -->
+  <g clip-path="url(#leftEye)">
+    <ellipse cx="107" cy="91" rx="16" ry="11" transform="rotate(-10 107 91)" fill="#0a3e66"/>
+    <path d="M88 82 H126 M88 85 H126 M88 88 H126 M88 91 H126 M88 94 H126 M88 97 H126 M88 100 H126" stroke="#2da8ff" stroke-width="1.8"/>
+  </g>
+  <g clip-path="url(#rightEye)">
+    <ellipse cx="149" cy="91" rx="16" ry="11" transform="rotate(10 149 91)" fill="#0a3e66"/>
+    <path d="M130 82 H168 M130 85 H168 M130 88 H168 M130 91 H168 M130 94 H168 M130 97 H168 M130 100 H168" stroke="#2da8ff" stroke-width="1.8"/>
   </g>
 
-  <!-- Right arm behind torso -->
-  <path d="M168 122 C192 142, 214 176, 224 198 C227 204, 222 207, 216 202 C198 184, 178 158, 162 138 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Left & Right Arms -->
+  <path d="M74 156 C52 174, 34 224, 38 264 C39 272, 46 271, 52 258 C64 232, 74 196, 78 164 Z" fill="#f3f3f3"/>
+  <path d="M182 156 C204 174, 222 224, 218 264 C217 272, 210 271, 204 258 C192 232, 182 196, 178 164 Z" fill="#e6e6e6"/>
 
   <!-- Torso -->
-  <path d="M74 118 C104 110, 144 108, 166 112 C172 152, 160 218, 134 226 C106 226, 78 176, 74 118 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
-  <ellipse cx="120" cy="113" rx="46" ry="7" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="4.5"/>
-
-  <!-- Left shoulder seam & hanging arm -->
-  <path d="M84 128 C96 122, 114 170, 112 204 C110 214, 102 214, 96 202 C84 178, 76 146, 84 128 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="4.5"/>
-  <path d="M88 136 C70 132, 54 168, 52 214 C52 228, 60 232, 68 218 C80 194, 88 158, 88 136 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M74 146 C74 139, 100 142, 128 142 L128 286 C96 284, 72 224, 74 146 Z" fill="#ffffff"/>
+  <path d="M128 142 C156 142, 182 139, 182 146 C184 224, 160 284, 128 286 Z" fill="#ededed"/>
+  <ellipse cx="128" cy="240" rx="22" ry="34" fill="#ffffff" opacity="0.6"/>
 </svg>
