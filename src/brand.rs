@@ -1,23 +1,21 @@
-//! LightBot EVE-inspired Black & White Monokai mascot banner for CLI and TUI.
+//! LightBot Baymax-inspired Black & White Monokai mascot banner for CLI and TUI.
 
 use std::io::IsTerminal;
 
-/// Crisp Braille silhouette generated from assets/lightbot-mascot.png.
-pub const EVE_BRAILLE: &[&str] = &[
-    "⠀⠀⠀⠀⠀⠀⢀⣠⣤⣤⣤⣤⣤⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⢀⣴⡿⠟⠛⠉⠉⠉⠙⠛⢿⣷⣄⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⣿⡏⠀⠰⣶⣦⠀⠀⣤⣤⡄⠙⣿⡆⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠻⢷⣤⣀⣀⡀⠀⠀⠀⠀⣀⣠⡿⠁⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⢀⣈⣉⣹⣿⣿⣿⣭⣿⣭⣷⣦⡀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⣻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣇⣦⡀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⢠⣾⣿⡟⣾⣿⣻⣿⣿⣿⣿⣿⣿⣿⣿⡇⠉⠻⣦⣄⠀⠀⠀⠀",
-    "⠀⢠⣿⣿⣿⠹⣿⣿⣯⢿⣿⣿⣿⣿⣿⣿⣿⡇⠀⠀⠈⠙⢧⡀⠀⠀",
-    "⠀⣼⣿⣿⠇⠀⠘⢿⣿⣏⣿⣿⣿⣿⣿⣿⡿⠁⠀⠀⠀⠀⠀⠙⠆⠀",
-    "⠀⢿⣿⡟⠀⠀⠀⠀⠙⣿⣿⣿⣿⣿⣿⡿⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠘⠛⠀⠀⠀⠀⠀⠀⠀⠙⠛⠿⠛⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+/// Crisp Braille Baymax silhouette matching Wikimedia Commons Baymax_Face.svg.
+pub const MASCOT_BRAILLE: &[&str] = &[
+    "⠀⠀⠀⠀⠀⠀⠀⢀⣀⣠⣤⣤⣤⣤⣤⣤⣄⣀⡀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⢀⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣄⡀⠀⠀⠀",
+    "⠀⠀⣴⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⡀⠀",
+    "⠀⣾⣿⣿⣿⡿⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠿⣿⣿⣿⣷⠀",
+    "⠀⣿⣿⣿⣏⠀⠀⢈⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⡁⠀⠀⢹⣿⣿⣿⡆",
+    "⠀⢿⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣿⣿⣿⡿⠀",
+    "⠀⠈⠻⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠟⠁⠀",
+    "⠀⠀⠀⠈⠙⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠛⠁⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠈⠉⠛⠛⠛⠛⠛⠛⠛⠛⠉⠁⠀⠀⠀⠀⠀⠀⠀",
 ];
 
-/// Render the Black & White Monokai EVE mascot diagram next to LightBot metadata.
+/// Render the Black & White Monokai Baymax diagram next to LightBot metadata.
 pub fn render_banner(use_color: bool, info_lines: &[String]) -> String {
     let version = env!("CARGO_PKG_VERSION");
 
@@ -41,15 +39,15 @@ pub fn render_banner(use_color: bool, info_lines: &[String]) -> String {
         }
     }
 
-    let mut out = Vec::with_capacity(EVE_BRAILLE.len());
-    for (idx, sprite_row) in EVE_BRAILLE.iter().enumerate() {
+    let mut out = Vec::with_capacity(MASCOT_BRAILLE.len());
+    for (idx, sprite_row) in MASCOT_BRAILLE.iter().enumerate() {
         let rendered_sprite = if use_color {
             format!("\x1b[38;2;248;248;242m{sprite_row}\x1b[0m")
         } else {
             (*sprite_row).to_string()
         };
-        let info = if idx >= 2 {
-            right.get(idx - 2).map(|s| s.as_str()).unwrap_or("")
+        let info = if idx >= 1 {
+            right.get(idx - 1).map(|s| s.as_str()).unwrap_or("")
         } else {
             ""
         };

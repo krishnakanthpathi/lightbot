@@ -1,7 +1,7 @@
 //! Interactive OpenCode / Gemini CLI-inspired Ratatui TUI for LightBot.
 
 use crate::agent::{Agent, AgentEvent, AgentReply};
-use crate::brand::EVE_BRAILLE;
+use crate::brand::MASCOT_BRAILLE;
 use crate::config::mask_secret;
 use anyhow::Result;
 use crossterm::{
@@ -721,7 +721,7 @@ fn draw_header(
 
     let line = Line::from(vec![
         Span::styled("( ", Style::default().fg(white)),
-        Span::styled("● ●", Style::default().fg(white).add_modifier(Modifier::BOLD)),
+        Span::styled("●─●", Style::default().fg(white).add_modifier(Modifier::BOLD)),
         Span::styled(" ) ", Style::default().fg(white)),
         Span::styled(
             format!("LightBot v{}", env!("CARGO_PKG_VERSION")),
@@ -900,7 +900,7 @@ fn build_eve_welcome_lines(cfg: &crate::config::AppConfig) -> Vec<Line<'static>>
     let blue = Color::Rgb(102, 217, 239);
 
     let mut out = Vec::new();
-    for row in EVE_BRAILLE {
+    for row in MASCOT_BRAILLE {
         out.push(Line::from(Span::styled(
             (*row).to_string(),
             Style::default().fg(white),
