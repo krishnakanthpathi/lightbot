@@ -1,6 +1,6 @@
 # LightBot
 
-![LightBot Mascot](assets/lightbot-mark.svg)
+![LightBot Mascot](assets/lightbot-mascot.png)
 
 Minimal, small, accurate Rust AI agent built as a leaner replacement for Python `maxi` and Go `picoclaw`.
 
@@ -14,7 +14,7 @@ cargo build --release
 ## Quick Commands
 
 ```bash
-# Show Baymax mascot banner & active config summary
+# Show EVE-inspired mascot banner & active config summary
 lightbot
 
 # View or update configuration (url, model, key, presets)

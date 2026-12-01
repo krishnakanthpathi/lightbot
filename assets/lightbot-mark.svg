@@ -1,9 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 380" fill="none">
-  <!-- Baymax head oval (from Wikimedia Commons File:Baymax_Face.svg geometry) -->
-  <ellipse cx="270" cy="190" rx="248" ry="164" fill="#f8f8f2" stroke="#141512" stroke-width="6"/>
-  <!-- Connecting eye bridge -->
-  <line x1="134" y1="191" x2="406" y2="190" stroke="#141512" stroke-width="8" stroke-linecap="round"/>
-  <!-- Left & right eyes -->
-  <circle cx="134" cy="191" r="22" fill="#141512"/>
-  <circle cx="406" cy="190" r="22" fill="#141512"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <rect width="256" height="256" rx="52" fill="#1e1f1c"/>
+
+  <!-- Head -->
+  <g transform="translate(124,74) rotate(-6)">
+    <ellipse cx="0" cy="0" rx="56" ry="42" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5"/>
+    <path d="M-38 4 C-38 -20, 38 -20, 38 4 C38 25, 22 30, 0 30 C-22 30, -38 25, -38 4 Z" fill="#0d0d0d"/>
+    <ellipse cx="-16" cy="4" rx="10" ry="7" transform="rotate(8 -16 4)" fill="#f8f8f2"/>
+    <ellipse cx="16" cy="4" rx="10" ry="7" transform="rotate(-8 16 4)" fill="#f8f8f2"/>
+  </g>
+
+  <!-- Right arm behind torso -->
+  <path d="M168 122 C192 142, 214 176, 224 198 C227 204, 222 207, 216 202 C198 184, 178 158, 162 138 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- Torso -->
+  <path d="M74 118 C104 110, 144 108, 166 112 C172 152, 160 218, 134 226 C106 226, 78 176, 74 118 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
+  <ellipse cx="120" cy="113" rx="46" ry="7" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="4.5"/>
+
+  <!-- Left shoulder seam & hanging arm -->
+  <path d="M84 128 C96 122, 114 170, 112 204 C110 214, 102 214, 96 202 C84 178, 76 146, 84 128 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="4.5"/>
+  <path d="M88 136 C70 132, 54 168, 52 214 C52 228, 60 232, 68 218 C80 194, 88 158, 88 136 Z" fill="#f8f8f2" stroke="#0d0d0d" stroke-width="5" stroke-linejoin="round"/>
 </svg>
