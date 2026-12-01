@@ -12,7 +12,7 @@ use tracing::{debug, warn};
 /// Streaming delta events emitted while waiting for an LLM completion.
 #[derive(Debug, Clone)]
 pub enum StreamDelta {
-    Reasoning(String),
+    Reasoning,
     Content(String),
 }
 
@@ -437,7 +437,7 @@ fn process_sse_data<F>(
         let d = choice.delta;
         if let Some(r) = d.reasoning.or(d.reasoning_content) {
             if !r.is_empty() {
-                on_delta(StreamDelta::Reasoning(r));
+                on_delta(StreamDelta::Reasoning);
             }
         }
         if let Some(c) = d.content {

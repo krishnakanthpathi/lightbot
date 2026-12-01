@@ -218,7 +218,7 @@ impl Agent {
 
             let (model_name, reply_msg) = llm
                 .complete_stream(&messages, &tool_defs, |delta| match delta {
-                    StreamDelta::Reasoning(_) => on_event(AgentEvent::ReasoningDelta),
+                    StreamDelta::Reasoning => on_event(AgentEvent::ReasoningDelta),
                     StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
                 })
                 .await?;
@@ -276,7 +276,7 @@ impl Agent {
             });
             let (model_name, summary) = llm
                 .complete_stream(&messages, &[], |delta| match delta {
-                    StreamDelta::Reasoning(_) => on_event(AgentEvent::ReasoningDelta),
+                    StreamDelta::Reasoning => on_event(AgentEvent::ReasoningDelta),
                     StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
                 })
                 .await?;

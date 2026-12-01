@@ -188,7 +188,7 @@ async fn main() -> Result<()> {
             session,
             send,
         } => {
-            match run_inline_stream(&agent, &session, "cli", &prompt).await {
+            match run_inline_stream(&agent, &session, "cli", &prompt, use_color).await {
                 Ok(reply) => {
                     if let Some(target_spec) = send {
                         let Some((chan, dest)) = target_spec.split_once(':') else {
@@ -336,18 +336,30 @@ async fn run_chat_repl(
         Some(agent.skills().list().len()),
     );
     println!("{}\n", brand::render_banner(use_color, &info));
-    println!("Slash commands: /config | /model <name> | /url <url> | /key <key> | /preset <name> | /save | /reset | /exit\n");
+    if use_color {
+        println!("\x1b[38;2;117;113;94mCommands: \x1b[38;2;102;217;239m/config\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/model\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/url\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/preset\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/save\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/reset\x1b[38;2;117;113;94m · \x1b[38;2;102;217;239m/exit\x1b[0m");
+    } else {
+        println!("Commands: /config · /model · /url · /preset · /save · /reset · /exit");
+    }
 
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout();
     let mut line = String::new();
 
     loop {
-        print!("> ");
+        if use_color {
+            println!("\n\x1b[38;2;64;64;56m────────────────────────────────────────────────────────\x1b[0m");
+            print!("\x1b[1;38;2;248;248;242m>\x1b[0m ");
+        } else {
+            println!("\n--------------------------------------------------------");
+            print!("> ");
+        }
         let _ = stdout.flush();
+
         line.clear();
         let bytes = stdin.read_line(&mut line)?;
         if bytes == 0 {
+            println!();
             break;
         }
         let trimmed = line.trim();
@@ -359,35 +371,64 @@ async fn run_chat_repl(
         }
 
         if trimmed.starts_with('/') {
-            if handle_repl_command(agent, tools, trimmed).await {
+            if handle_repl_command(agent, tools, trimmed, use_color).await {
                 continue;
             }
         }
 
-        match run_inline_stream(agent, session, "cli", trimmed).await {
-            Ok(_) => println!(),
-            Err(e) => {
-                let snap = agent.config_snapshot().await;
-                eprintln!("\nError: {e:#}");
-                eprintln!(
-                    "Active endpoint: {} (model: {}). Use '/url <url>', '/model <name>', '/preset ollama|groq|openrouter', or '/config'.\n",
-                    snap.openai_base_url, snap.openai_model
-                );
+        tokio::select! {
+            res = run_inline_stream(agent, session, "cli", trimmed, use_color) => {
+                if let Err(e) = res {
+                    let snap = agent.config_snapshot().await;
+                    if use_color {
+                        eprintln!("\n\x1b[38;2;249;38;114m✗ Error:\x1b[0m {e:#}");
+                        eprintln!(
+                            "\x1b[38;2;230;219;116m! Active endpoint:\x1b[0m {} (model: {}). Use \x1b[38;2;102;217;239m/url\x1b[0m, \x1b[38;2;102;217;239m/model\x1b[0m, \x1b[38;2;102;217;239m/preset ollama|groq|openrouter\x1b[0m, or \x1b[38;2;102;217;239m/config\x1b[0m.",
+                            snap.openai_base_url, snap.openai_model
+                        );
+                    } else {
+                        eprintln!("\nError: {e:#}");
+                        eprintln!(
+                            "Active endpoint: {} (model: {}). Use '/url <url>', '/model <name>', '/preset ollama|groq|openrouter', or '/config'.",
+                            snap.openai_base_url, snap.openai_model
+                        );
+                    }
+                }
+            }
+            _ = tokio::signal::ctrl_c() => {
+                if io::stderr().is_terminal() {
+                    eprint!("\r\x1b[2K");
+                    let _ = io::stderr().flush();
+                }
+                if use_color {
+                    println!("\n\x1b[38;2;230;219;116m! Request cancelled.\x1b[0m");
+                } else {
+                    println!("\nRequest cancelled.");
+                }
             }
         }
     }
     Ok(())
 }
 
-async fn handle_repl_command(agent: &Arc<Agent>, tools: &Arc<ToolRegistry>, cmd: &str) -> bool {
+async fn handle_repl_command(
+    agent: &Arc<Agent>,
+    tools: &Arc<ToolRegistry>,
+    cmd: &str,
+    use_color: bool,
+) -> bool {
     let mut parts = cmd.splitn(2, char::is_whitespace);
     let op = parts.next().unwrap_or("");
     let arg = parts.next().unwrap_or("").trim();
 
+    let ok_tag = if use_color { "\x1b[38;2;166;226;46m✓\x1b[0m" } else { "✓" };
+    let err_tag = if use_color { "\x1b[38;2;249;38;114m✗\x1b[0m" } else { "✗" };
+    let attn_tag = if use_color { "\x1b[38;2;230;219;116m!\x1b[0m" } else { "!" };
+
     match op {
         "/help" => {
             println!(
-                "\nCommands:\n  /config              Show active config\n  /model <name>        Switch model live\n  /url <base_url>      Switch OpenAI-compatible URL live\n  /key <api_key>       Switch API key live\n  /preset <name>       Apply ollama | groq | openrouter\n  /save                Save current settings to ~/.lightbot/config.json\n  /tools               List tools\n  /skills              List skills\n  /reset               Clear session history\n  /exit                Quit\n"
+                "\nCommands:\n  /config              Show active config\n  /model <name>        Switch model live\n  /url <base_url>      Switch OpenAI-compatible URL live\n  /key <api_key>       Switch API key live\n  /preset <name>       Apply ollama | groq | openrouter\n  /save                Save current settings to ~/.lightbot/config.json\n  /tools               List tools\n  /skills              List skills\n  /reset               Clear session history\n  /exit                Quit"
             );
             true
         }
@@ -395,17 +436,16 @@ async fn handle_repl_command(agent: &Arc<Agent>, tools: &Arc<ToolRegistry>, cmd:
             let snap = agent.config_snapshot().await;
             println!();
             print_config_summary(&snap, &tools.mcp().connected_servers());
-            println!();
             true
         }
         "/model" => {
             if arg.is_empty() {
                 let snap = agent.config_snapshot().await;
-                println!("Current model: {} (fallbacks: {:?})\nUsage: /model <model_name>", snap.openai_model, snap.fallback_models);
+                println!("{attn_tag} Current model: {} (fallbacks: {:?})\n  Usage: /model <model_name>", snap.openai_model, snap.fallback_models);
             } else {
                 match agent.update_llm_field("model", arg).await {
-                    Ok(snap) => println!("Switched model to '{}' (run /save to persist).\n", snap.openai_model),
-                    Err(e) => eprintln!("Error: {e}\n"),
+                    Ok(snap) => println!("{ok_tag} Switched model to '{}' (run /save to persist).", snap.openai_model),
+                    Err(e) => eprintln!("{err_tag} {e}"),
                 }
             }
             true
@@ -413,41 +453,41 @@ async fn handle_repl_command(agent: &Arc<Agent>, tools: &Arc<ToolRegistry>, cmd:
         "/url" => {
             if arg.is_empty() {
                 let snap = agent.config_snapshot().await;
-                println!("Current url: {}\nUsage: /url http://127.0.0.1:11434/v1", snap.openai_base_url);
+                println!("{attn_tag} Current url: {}\n  Usage: /url http://127.0.0.1:11434/v1", snap.openai_base_url);
             } else {
                 match agent.update_llm_field("url", arg).await {
-                    Ok(snap) => println!("Switched url to '{}' (run /save to persist).\n", snap.openai_base_url),
-                    Err(e) => eprintln!("Error: {e}\n"),
+                    Ok(snap) => println!("{ok_tag} Switched url to '{}' (run /save to persist).", snap.openai_base_url),
+                    Err(e) => eprintln!("{err_tag} {e}"),
                 }
             }
             true
         }
         "/key" => {
             if arg.is_empty() {
-                println!("Usage: /key <api_key>");
+                println!("{attn_tag} Usage: /key <api_key>");
             } else {
                 match agent.update_llm_field("key", arg).await {
-                    Ok(snap) => println!("Updated api key ({}) (run /save to persist).\n", snap.masked_api_key()),
-                    Err(e) => eprintln!("Error: {e}\n"),
+                    Ok(snap) => println!("{ok_tag} Updated api key ({}) (run /save to persist).", snap.masked_api_key()),
+                    Err(e) => eprintln!("{err_tag} {e}"),
                 }
             }
             true
         }
         "/preset" => {
             if arg.is_empty() {
-                println!("Usage: /preset ollama | groq | openrouter");
+                println!("{attn_tag} Usage: /preset ollama | groq | openrouter");
             } else {
                 match agent.apply_preset(arg).await {
-                    Ok((desc, snap)) => println!("Applied {desc}, model='{}' (run /save to persist).\n", snap.openai_model),
-                    Err(e) => eprintln!("Error: {e}\n"),
+                    Ok((desc, snap)) => println!("{ok_tag} Applied {desc}, model='{}' (run /save to persist).", snap.openai_model),
+                    Err(e) => eprintln!("{err_tag} {e}"),
                 }
             }
             true
         }
         "/save" => {
             match agent.save_config().await {
-                Ok(path) => println!("Saved config to {}\n", path.display()),
-                Err(e) => eprintln!("Error saving config: {e}\n"),
+                Ok(path) => println!("{ok_tag} Saved config to {}", path.display()),
+                Err(e) => eprintln!("{err_tag} Error saving config: {e}"),
             }
             true
         }
@@ -456,19 +496,17 @@ async fn handle_repl_command(agent: &Arc<Agent>, tools: &Arc<ToolRegistry>, cmd:
             for t in tools.all_definitions() {
                 println!("- {}: {}", t.function.name, t.function.description);
             }
-            println!();
             true
         }
         "/skills" => {
             for s in agent.skills().list() {
                 println!("- {} ({}) triggers={:?}", s.name, s.description, s.triggers);
             }
-            println!();
             true
         }
-        "/reset" => false, // handled by Agent::run
+        "/reset" => false,
         _ => {
-            println!("Unknown slash command '{op}'. Type /help for commands.\n");
+            println!("{attn_tag} Unknown slash command '{op}'. Type /help for commands.");
             true
         }
     }
@@ -505,6 +543,7 @@ async fn run_inline_stream(
     session: &str,
     source: &str,
     prompt: &str,
+    use_color: bool,
 ) -> Result<AgentReply> {
     let is_tty = io::stderr().is_terminal();
     let spinner_active = Arc::new(AtomicBool::new(is_tty));
@@ -519,7 +558,14 @@ async fn run_inline_stream(
         while spin_flag.load(Ordering::Relaxed) {
             let lbl = spin_lbl.lock().map(|g| g.clone()).unwrap_or_default();
             let secs = started.elapsed().as_secs_f32();
-            eprint!("\r\x1b[2K\x1b[96m{}\x1b[0m {} ({secs:.1}s)", FRAMES[idx], lbl);
+            if use_color {
+                eprint!(
+                    "\r\x1b[2K\x1b[38;2;102;217;239m{}\x1b[0m \x1b[38;2;230;219;116m{}\x1b[0m \x1b[38;2;117;113;94m({secs:.1}s)\x1b[0m",
+                    FRAMES[idx], lbl
+                );
+            } else {
+                eprint!("\r\x1b[2K{} {} ({secs:.1}s)", FRAMES[idx], lbl);
+            }
             let _ = io::stderr().flush();
             idx = (idx + 1) % FRAMES.len();
             tokio::time::sleep(Duration::from_millis(80)).await;
@@ -553,7 +599,13 @@ async fn run_inline_stream(
                 if is_tty {
                     eprint!("\r\x1b[2K");
                 }
-                eprintln!("\x1b[90m⚙ {name}({args_preview})\x1b[0m");
+                if use_color {
+                    eprintln!(
+                        "\x1b[38;2;230;219;116m⚙ {name}\x1b[38;2;117;113;94m({args_preview})\x1b[0m"
+                    );
+                } else {
+                    eprintln!("* {name}({args_preview})");
+                }
                 if let Ok(mut g) = spinner_label.lock() {
                     *g = format!("Running {name}…");
                 }
@@ -569,8 +621,17 @@ async fn run_inline_stream(
                 if is_tty {
                     eprint!("\r\x1b[2K");
                 }
-                let badge = if ok { "\x1b[32m✓\x1b[0m" } else { "\x1b[31m✗\x1b[0m" };
-                eprintln!("  {name} {badge} {duration_ms}ms");
+                if use_color {
+                    let badge = if ok {
+                        "\x1b[38;2;166;226;46m✓\x1b[0m"
+                    } else {
+                        "\x1b[38;2;249;38;114m✗\x1b[0m"
+                    };
+                    eprintln!("  \x1b[38;2;207;207;194m{name}\x1b[0m {badge} \x1b[38;2;117;113;94m{duration_ms}ms\x1b[0m");
+                } else {
+                    let badge = if ok { "✓" } else { "✗" };
+                    eprintln!("  {name} {badge} {duration_ms}ms");
+                }
             }
             AgentEvent::TokenDelta(chunk) => {
                 if !streamed_any {
@@ -579,9 +640,18 @@ async fn run_inline_stream(
                         eprint!("\r\x1b[2K");
                         let _ = io::stderr().flush();
                     }
+                    if use_color {
+                        println!("\n\x1b[1;38;2;248;248;242m◆ LightBot\x1b[0m");
+                    } else {
+                        println!("\nLightBot:");
+                    }
                     streamed_any = true;
                 }
-                print!("{chunk}");
+                if use_color {
+                    print!("\x1b[38;2;248;248;242m{chunk}\x1b[0m");
+                } else {
+                    print!("{chunk}");
+                }
                 let _ = io::stdout().flush();
             }
         })
@@ -597,7 +667,11 @@ async fn run_inline_stream(
     match res {
         Ok(reply) => {
             if !streamed_any && !reply.output.is_empty() {
-                println!("{}", reply.output);
+                if use_color {
+                    println!("\n\x1b[1;38;2;248;248;242m◆ LightBot\x1b[0m\n\x1b[38;2;248;248;242m{}\x1b[0m", reply.output);
+                } else {
+                    println!("{}", reply.output);
+                }
             } else if streamed_any {
                 println!();
             }

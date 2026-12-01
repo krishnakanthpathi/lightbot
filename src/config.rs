@@ -210,6 +210,17 @@ impl AppConfig {
             cfg.mcp_config_path = Some(PathBuf::from(v));
         }
 
+        // Auto-create default ~/.lightbot/config.json and workspace on first run
+        // so `open ~/.lightbot/config.json` always finds a real editable file.
+        if config_override.is_none() && !cfg.config_file_path.exists() {
+            let _ = fs::create_dir_all(&cfg.workspace_dir);
+            if cfg.save().is_ok() {
+                if cfg.config_source == "defaults" {
+                    cfg.config_source = cfg.config_file_path.display().to_string();
+                }
+            }
+        }
+
         Ok(cfg)
     }
 

@@ -1,7 +1,7 @@
 //! Interactive OpenCode / Gemini CLI-inspired Ratatui TUI for LightBot.
 
 use crate::agent::{Agent, AgentEvent, AgentReply};
-use crate::brand::{palette_rgb, EVE_SPRITE};
+use crate::brand::EVE_BRAILLE;
 use crate::config::mask_secret;
 use anyhow::Result;
 use crossterm::{
@@ -715,21 +715,25 @@ fn draw_header(
     tools_count: usize,
     mcp_count: usize,
 ) {
+    let white = Color::Rgb(248, 248, 242);
+    let stone = Color::Rgb(117, 113, 94);
+    let blue_attn = Color::Rgb(102, 217, 239);
+
     let line = Line::from(vec![
-        Span::styled("( ", Style::default().fg(Color::White)),
-        Span::styled("≡ ≡", Style::default().fg(Color::Rgb(36, 178, 250)).add_modifier(Modifier::BOLD)),
-        Span::styled(" ) ", Style::default().fg(Color::White)),
+        Span::styled("( ", Style::default().fg(white)),
+        Span::styled("● ●", Style::default().fg(white).add_modifier(Modifier::BOLD)),
+        Span::styled(" ) ", Style::default().fg(white)),
         Span::styled(
             format!("LightBot v{}", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+            Style::default().fg(white).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("  ·  ", Style::default().fg(Color::DarkGray)),
-        Span::styled(cfg.openai_model.clone(), Style::default().fg(Color::Cyan)),
-        Span::styled("  ·  ", Style::default().fg(Color::DarkGray)),
-        Span::styled(cfg.openai_base_url.clone(), Style::default().fg(Color::Gray)),
+        Span::styled("  ·  ", Style::default().fg(stone)),
+        Span::styled(cfg.openai_model.clone(), Style::default().fg(blue_attn)),
+        Span::styled("  ·  ", Style::default().fg(stone)),
+        Span::styled(cfg.openai_base_url.clone(), Style::default().fg(Color::Rgb(207, 207, 194))),
         Span::styled(
             format!("  ·  mcp:{mcp_count} tools:{tools_count}"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(stone),
         ),
     ]);
 
@@ -737,7 +741,7 @@ fn draw_header(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::Rgb(42, 68, 88))),
+            .border_style(Style::default().fg(stone)),
     );
     f.render_widget(header, area);
 }
@@ -748,10 +752,18 @@ fn draw_chat(
     state: &mut TuiState,
     cfg: &crate::config::AppConfig,
 ) {
+    let white = Color::Rgb(248, 248, 242);
+    let soft_white = Color::Rgb(207, 207, 194);
+    let stone = Color::Rgb(117, 113, 94);
+    let green = Color::Rgb(166, 226, 46);
+    let red = Color::Rgb(249, 38, 114);
+    let yellow = Color::Rgb(230, 219, 116);
+    let blue = Color::Rgb(102, 217, 239);
+
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(45, 52, 64)));
+        .border_style(Style::default().fg(Color::Rgb(64, 64, 56)));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -775,14 +787,14 @@ fn draw_chat(
                     let prefix = if i == 0 {
                         Span::styled(
                             "┃ You: ",
-                            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                            Style::default().fg(white).add_modifier(Modifier::BOLD),
                         )
                     } else {
-                        Span::styled("┃      ", Style::default().fg(Color::Cyan))
+                        Span::styled("┃      ", Style::default().fg(stone))
                     };
                     lines.push(Line::from(vec![
                         prefix,
-                        Span::styled(wline, Style::default().fg(Color::White)),
+                        Span::styled(wline, Style::default().fg(soft_white)),
                     ]));
                 }
                 lines.push(Line::raw(""));
@@ -795,21 +807,21 @@ fn draw_chat(
                 summary,
             } => {
                 let (badge, color) = match ok {
-                    None => ("⠋", Color::Yellow),
-                    Some(true) => ("✓", Color::Green),
-                    Some(false) => ("✗", Color::Red),
+                    None => ("⠋", yellow),
+                    Some(true) => ("✓", green),
+                    Some(false) => ("✗", red),
                 };
                 let dur = duration_ms
                     .map(|d| format!(" {d}ms"))
                     .unwrap_or_default();
                 let mut spans = vec![
-                    Span::styled("  ⚙ ", Style::default().fg(Color::DarkGray)),
-                    Span::styled(name.clone(), Style::default().fg(Color::Rgb(160, 210, 255))),
-                    Span::styled(format!("({args_preview}) "), Style::default().fg(Color::DarkGray)),
+                    Span::styled("  ⚙ ", Style::default().fg(yellow)),
+                    Span::styled(name.clone(), Style::default().fg(blue)),
+                    Span::styled(format!("({args_preview}) "), Style::default().fg(stone)),
                     Span::styled(format!("{badge}{dur}"), Style::default().fg(color)),
                 ];
                 if !summary.is_empty() && ok == &Some(false) {
-                    spans.push(Span::styled(format!(" — {summary}"), Style::default().fg(Color::Red)));
+                    spans.push(Span::styled(format!(" — {summary}"), Style::default().fg(red)));
                 }
                 lines.push(Line::from(spans));
             }
@@ -821,12 +833,12 @@ fn draw_chat(
                 };
                 lines.push(Line::from(vec![Span::styled(
                     header_label,
-                    Style::default().fg(Color::Rgb(36, 178, 250)).add_modifier(Modifier::BOLD),
+                    Style::default().fg(white).add_modifier(Modifier::BOLD),
                 )]));
                 for wline in wrap_text(text, wrap_w) {
                     lines.push(Line::from(vec![
                         Span::raw("  "),
-                        Span::styled(wline, Style::default().fg(Color::Rgb(240, 244, 248))),
+                        Span::styled(wline, Style::default().fg(white)),
                     ]));
                 }
                 lines.push(Line::raw(""));
@@ -834,8 +846,8 @@ fn draw_chat(
             ChatEntry::Info(text) => {
                 for wline in wrap_text(text, wrap_w) {
                     lines.push(Line::from(vec![
-                        Span::styled("• ", Style::default().fg(Color::Yellow)),
-                        Span::styled(wline, Style::default().fg(Color::Gray)),
+                        Span::styled("! ", Style::default().fg(yellow).add_modifier(Modifier::BOLD)),
+                        Span::styled(wline, Style::default().fg(soft_white)),
                     ]));
                 }
                 lines.push(Line::raw(""));
@@ -843,8 +855,8 @@ fn draw_chat(
             ChatEntry::Error(text) => {
                 for wline in wrap_text(text, wrap_w) {
                     lines.push(Line::from(vec![
-                        Span::styled("✗ ", Style::default().fg(Color::Red)),
-                        Span::styled(wline, Style::default().fg(Color::LightRed)),
+                        Span::styled("✗ ", Style::default().fg(red).add_modifier(Modifier::BOLD)),
+                        Span::styled(wline, Style::default().fg(red)),
                     ]));
                 }
                 lines.push(Line::raw(""));
@@ -861,10 +873,10 @@ fn draw_chat(
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{spin} "),
-                Style::default().fg(Color::Rgb(36, 178, 250)).add_modifier(Modifier::BOLD),
+                Style::default().fg(blue).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(state.status_text.clone(), Style::default().fg(Color::Cyan)),
-            Span::styled(format!(" ({secs})"), Style::default().fg(Color::DarkGray)),
+            Span::styled(state.status_text.clone(), Style::default().fg(yellow)),
+            Span::styled(format!(" ({secs})"), Style::default().fg(stone)),
         ]));
     }
 
@@ -882,61 +894,47 @@ fn draw_chat(
 }
 
 fn build_eve_welcome_lines(cfg: &crate::config::AppConfig) -> Vec<Line<'static>> {
+    let white = Color::Rgb(248, 248, 242);
+    let stone = Color::Rgb(117, 113, 94);
+    let soft = Color::Rgb(207, 207, 194);
+    let blue = Color::Rgb(102, 217, 239);
+
     let mut out = Vec::new();
-    for pair in EVE_SPRITE.chunks_exact(2) {
-        let mut spans = Vec::new();
-        for (tc, bc) in pair[0].chars().zip(pair[1].chars()) {
-            let tc_rgb = palette_rgb(tc);
-            let bc_rgb = palette_rgb(bc);
-            match (tc_rgb, bc_rgb) {
-                (None, None) => spans.push(Span::raw(" ")),
-                (Some((r, g, b)), Some((r2, g2, b2))) if (r, g, b) == (r2, g2, b2) => {
-                    spans.push(Span::styled("█", Style::default().fg(Color::Rgb(r, g, b))));
-                }
-                (Some((r, g, b)), Some((r2, g2, b2))) => {
-                    spans.push(Span::styled(
-                        "▀",
-                        Style::default()
-                            .fg(Color::Rgb(r, g, b))
-                            .bg(Color::Rgb(r2, g2, b2)),
-                    ));
-                }
-                (Some((r, g, b)), None) => {
-                    spans.push(Span::styled("▀", Style::default().fg(Color::Rgb(r, g, b))));
-                }
-                (None, Some((r2, g2, b2))) => {
-                    spans.push(Span::styled("▄", Style::default().fg(Color::Rgb(r2, g2, b2))));
-                }
-            }
-        }
-        out.push(Line::from(spans));
+    for row in EVE_BRAILLE {
+        out.push(Line::from(Span::styled(
+            (*row).to_string(),
+            Style::default().fg(white),
+        )));
     }
     out.push(Line::raw(""));
     out.push(Line::from(vec![
-        Span::styled("LightBot ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled("LightBot ", Style::default().fg(white).add_modifier(Modifier::BOLD)),
         Span::styled(
             format!("v{}", env!("CARGO_PKG_VERSION")),
-            Style::default().fg(Color::Rgb(36, 178, 250)),
+            Style::default().fg(blue),
         ),
     ]));
     out.push(Line::from(vec![Span::styled(
         format!("endpoint: {} · source: {}", cfg.openai_base_url, cfg.config_source),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(stone),
     )]));
     out.push(Line::from(vec![Span::styled(
         "Type a message, or try /preset groq, /preset ollama, /config, /tools",
-        Style::default().fg(Color::Gray),
+        Style::default().fg(soft),
     )]));
     out
 }
 
 fn draw_slash_menu(f: &mut Frame<'_>, area: Rect, matches: &[&(&str, &str)]) {
+    let stone = Color::Rgb(117, 113, 94);
+    let blue = Color::Rgb(102, 217, 239);
+    let soft = Color::Rgb(207, 207, 194);
     let lines: Vec<Line<'static>> = matches
         .iter()
         .map(|(cmd, desc)| {
             Line::from(vec![
-                Span::styled(format!(" {cmd:<16}"), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::styled((*desc).to_string(), Style::default().fg(Color::Gray)),
+                Span::styled(format!(" {cmd:<16}"), Style::default().fg(blue).add_modifier(Modifier::BOLD)),
+                Span::styled((*desc).to_string(), Style::default().fg(soft)),
             ])
         })
         .collect();
@@ -945,17 +943,17 @@ fn draw_slash_menu(f: &mut Frame<'_>, area: Rect, matches: &[&(&str, &str)]) {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .title(" Commands (Tab to complete) ")
-            .border_style(Style::default().fg(Color::Rgb(42, 68, 88))),
+            .border_style(Style::default().fg(stone)),
     );
     f.render_widget(block, area);
 }
 
 fn draw_input(f: &mut Frame<'_>, area: Rect, state: &TuiState) {
-    let border_color = if state.busy {
-        Color::Yellow
-    } else {
-        Color::Rgb(36, 178, 250)
-    };
+    let white = Color::Rgb(248, 248, 242);
+    let stone = Color::Rgb(117, 113, 94);
+    let yellow = Color::Rgb(230, 219, 116);
+
+    let border_color = if state.busy { yellow } else { white };
     let title = if state.busy {
         " Busy (Esc to cancel) "
     } else {
@@ -964,13 +962,13 @@ fn draw_input(f: &mut Frame<'_>, area: Rect, state: &TuiState) {
 
     let display = if state.input.is_empty() && !state.busy {
         Line::from(vec![
-            Span::styled("> ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-            Span::styled("Ask LightBot anything or type /help…", Style::default().fg(Color::DarkGray)),
+            Span::styled("> ", Style::default().fg(white).add_modifier(Modifier::BOLD)),
+            Span::styled("Ask LightBot anything or type /help…", Style::default().fg(stone)),
         ])
     } else {
         Line::from(vec![
-            Span::styled("> ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-            Span::styled(state.input.clone(), Style::default().fg(Color::White)),
+            Span::styled("> ", Style::default().fg(white).add_modifier(Modifier::BOLD)),
+            Span::styled(state.input.clone(), Style::default().fg(white)),
         ])
     };
 
@@ -991,6 +989,7 @@ fn draw_input(f: &mut Frame<'_>, area: Rect, state: &TuiState) {
 }
 
 fn draw_footer(f: &mut Frame<'_>, area: Rect, state: &TuiState) {
+    let stone = Color::Rgb(117, 113, 94);
     let right = if state.busy {
         "Streaming response…"
     } else if !state.auto_follow {
@@ -1001,7 +1000,7 @@ fn draw_footer(f: &mut Frame<'_>, area: Rect, state: &TuiState) {
     let text = format!(
         " Enter send · Esc cancel · ↑↓ history · PgUp/Dn scroll · /help · Ctrl+C quit   [{right}]"
     );
-    let footer = Paragraph::new(text).style(Style::default().fg(Color::DarkGray));
+    let footer = Paragraph::new(text).style(Style::default().fg(stone));
     f.render_widget(footer, area);
 }
 
