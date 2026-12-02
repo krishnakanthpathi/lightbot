@@ -1,21 +1,16 @@
-//! Deterministic agent loop with per-session JSONL sliding history.
+//! Minimal chat-only agent with live streaming reasoning, answer tokens, and session logs.
 
 use crate::config::AppConfig;
-use crate::llm::{parse_tool_arguments, ChatMessage, LlmClient, StreamDelta};
-use crate::skills::SkillRegistry;
-use crate::tools::{auto_recall_lmem, ToolRegistry};
+use crate::llm::{ChatMessage, LlmClient, StreamDelta};
 use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::{Mutex, RwLock};
-use tracing::{debug, info};
+use tracing::info;
 
 const RESET_PHRASES: &[&str] = &[
     "/reset",
@@ -34,9 +29,10 @@ pub struct TurnRecord {
     pub session_id: String,
     pub source: String,
     pub model: String,
+    #[serde(default)]
+    pub reasoning: String,
     pub user: String,
     pub assistant: String,
-    pub tools_used: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,67 +40,73 @@ pub struct AgentReply {
     pub session_id: String,
     pub source: String,
     pub model: String,
+    pub reasoning: String,
     pub output: String,
-    pub tools_used: Vec<String>,
-    pub turns: usize,
 }
 
-/// Live streaming events emitted during `Agent::run_with_events`.
+/// Partial settings payload used by the HTTP settings API.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SettingsPatch {
+    pub preset: Option<String>,
+    pub openai_base_url: Option<String>,
+    pub openai_model: Option<String>,
+    pub openai_api_key: Option<String>,
+    pub fallback_models: Option<Vec<String>>,
+    pub temperature: Option<f32>,
+    pub history_turns: Option<usize>,
+    pub system_prompt: Option<String>,
+}
+
+/// Live streaming events emitted during a chat completion.
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
-    Thinking {
-        turn: usize,
-        model: String,
-    },
-    ReasoningDelta,
+    Thinking { model: String },
+    ReasoningDelta(String),
     TokenDelta(String),
-    ToolStart {
-        name: String,
-        args_preview: String,
-    },
-    ToolEnd {
-        name: String,
-        ok: bool,
-        duration_ms: u128,
-        summary: String,
-    },
 }
 
-/// Core agent orchestrating skills, memory, LLM calls, and strict tool execution.
+/// Minimal chat agent orchestrating configuration, session history, and LLM streaming.
 pub struct Agent {
     config: RwLock<AppConfig>,
     llm: RwLock<LlmClient>,
-    skills: SkillRegistry,
-    tools: Arc<ToolRegistry>,
     sessions: Mutex<HashMap<String, Vec<ChatMessage>>>,
 }
 
 impl Agent {
-    pub fn new(
-        config: AppConfig,
-        llm: LlmClient,
-        skills: SkillRegistry,
-        tools: Arc<ToolRegistry>,
-    ) -> Self {
+    pub fn new(config: AppConfig, llm: LlmClient) -> Self {
         Self {
             config: RwLock::new(config),
             llm: RwLock::new(llm),
-            skills,
-            tools,
             sessions: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn tools(&self) -> &Arc<ToolRegistry> {
-        &self.tools
-    }
-
-    pub fn skills(&self) -> &SkillRegistry {
-        &self.skills
-    }
-
     pub async fn config_snapshot(&self) -> AppConfig {
         self.config.read().await.clone()
+    }
+
+    pub async fn list_models(&self) -> Result<Vec<String>> {
+        self.list_models_for(None, None).await
+    }
+
+    pub async fn list_models_for(
+        &self,
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let llm = self.llm.read().await.clone();
+        let target_url = base_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&llm.base_url);
+        let target_key = match api_key.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(k) => k,
+            None if target_url.trim_end_matches('/') == llm.base_url.trim_end_matches('/') => {
+                &llm.api_key
+            }
+            None => "",
+        };
+        llm.list_models_for(target_url, target_key).await
     }
 
     pub async fn update_llm_field(&self, key: &str, value: &str) -> Result<AppConfig> {
@@ -123,6 +125,48 @@ impl Agent {
         drop(cfg);
         self.sync_llm(&updated).await?;
         Ok((desc.to_string(), updated))
+    }
+
+    pub async fn apply_settings_patch(&self, patch: SettingsPatch) -> Result<AppConfig> {
+        let mut cfg = self.config.write().await;
+        if let Some(preset) = patch.preset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            cfg.apply_preset(preset)?;
+        }
+        if let Some(url) = patch.openai_base_url {
+            cfg.set_field("url", &url)?;
+        }
+        if let Some(model) = patch.openai_model {
+            cfg.set_field("model", &model)?;
+        }
+        if let Some(key) = patch.openai_api_key {
+            if !key.trim().is_empty() {
+                cfg.set_field("key", &key)?;
+            }
+        }
+        if let Some(fallbacks) = patch.fallback_models {
+            cfg.fallback_models = fallbacks
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        if let Some(temp) = patch.temperature {
+            if !(0.0..=2.0).contains(&temp) {
+                anyhow::bail!("temperature must be between 0.0 and 2.0");
+            }
+            cfg.temperature = temp;
+        }
+        if let Some(turns) = patch.history_turns {
+            cfg.history_turns = turns;
+        }
+        if let Some(prompt) = patch.system_prompt {
+            cfg.system_prompt = prompt;
+        }
+        cfg.save()?;
+        let updated = cfg.clone();
+        drop(cfg);
+        self.sync_llm(&updated).await?;
+        Ok(updated)
     }
 
     pub async fn save_config(&self) -> Result<PathBuf> {
@@ -149,12 +193,52 @@ impl Agent {
         let _ = fs::remove_file(path);
     }
 
-    /// Execute one user prompt inside `session_id` with full tool loop.
-    pub async fn run(&self, session_id: &str, source: &str, prompt: &str) -> Result<AgentReply> {
-        self.run_with_events(session_id, source, prompt, |_| {}).await
+    /// Stream one chat turn from an explicit conversation history (used by Vercel AI SDK endpoint).
+    pub async fn stream_messages_with_events<F>(
+        &self,
+        conversation: Vec<ChatMessage>,
+        mut on_event: F,
+    ) -> Result<AgentReply>
+    where
+        F: FnMut(AgentEvent),
+    {
+        let cfg = self.config.read().await.clone();
+        let llm = self.llm.read().await.clone();
+
+        let mut messages = Vec::with_capacity(conversation.len() + 1);
+        let has_system = conversation.iter().any(|m| m.role == "system");
+        if !has_system && !cfg.system_prompt.trim().is_empty() {
+            messages.push(ChatMessage::system(cfg.system_prompt.clone()));
+        }
+        if cfg.history_turns > 0 {
+            let max_msgs = cfg.history_turns.saturating_mul(2);
+            let skip = conversation.len().saturating_sub(max_msgs);
+            messages.extend(conversation.into_iter().skip(skip));
+        } else {
+            messages.extend(conversation);
+        }
+
+        on_event(AgentEvent::Thinking {
+            model: llm.primary_model.clone(),
+        });
+
+        let (used_model, out) = llm
+            .complete_stream(&messages, |delta| match delta {
+                StreamDelta::Reasoning(r) => on_event(AgentEvent::ReasoningDelta(r)),
+                StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
+            })
+            .await?;
+
+        Ok(AgentReply {
+            session_id: "web".to_string(),
+            source: "web".to_string(),
+            model: used_model,
+            reasoning: out.reasoning.trim().to_string(),
+            output: out.content.trim().to_string(),
+        })
     }
 
-    /// Execute one user prompt while streaming live thinking, tool, and token events.
+    /// Execute one user prompt inside `session_id` while streaming reasoning and text tokens.
     pub async fn run_with_events<F>(
         &self,
         session_id: &str,
@@ -178,116 +262,32 @@ impl Agent {
                 session_id: session_id.to_string(),
                 source: source.to_string(),
                 model: llm.primary_model.clone(),
+                reasoning: String::new(),
                 output: msg,
-                tools_used: Vec::new(),
-                turns: 0,
             });
         }
 
         let history = self.load_or_get_history(session_id, &cfg).await;
-        let system_prompt = self.compile_system_prompt(trimmed, &cfg);
-
-        let user_content = if cfg.auto_lmem_recall {
-            let recalled = auto_recall_lmem(trimmed).await;
-            if recalled.is_empty() {
-                trimmed.to_string()
-            } else {
-                format!("{recalled}\n\n{trimmed}")
-            }
-        } else {
-            trimmed.to_string()
-        };
-
         let mut messages = Vec::with_capacity(2 + history.len());
-        messages.push(ChatMessage::system(system_prompt));
+        if !cfg.system_prompt.trim().is_empty() {
+            messages.push(ChatMessage::system(cfg.system_prompt.clone()));
+        }
         messages.extend(history);
-        messages.push(ChatMessage::user(&user_content));
+        messages.push(ChatMessage::user(trimmed));
 
-        let tool_defs = self.tools.all_definitions();
-        let mut tools_used = Vec::new();
-        let mut used_model = llm.primary_model.clone();
-        let mut final_output = String::new();
-        let mut turns = 0usize;
+        on_event(AgentEvent::Thinking {
+            model: llm.primary_model.clone(),
+        });
 
-        for turn in 0..cfg.max_turns {
-            turns = turn + 1;
-            on_event(AgentEvent::Thinking {
-                turn: turns,
-                model: llm.primary_model.clone(),
-            });
+        let (used_model, out) = llm
+            .complete_stream(&messages, |delta| match delta {
+                StreamDelta::Reasoning(r) => on_event(AgentEvent::ReasoningDelta(r)),
+                StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
+            })
+            .await?;
 
-            let (model_name, reply_msg) = llm
-                .complete_stream(&messages, &tool_defs, |delta| match delta {
-                    StreamDelta::Reasoning => on_event(AgentEvent::ReasoningDelta),
-                    StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
-                })
-                .await?;
-            used_model = model_name;
-
-            let calls = reply_msg.tool_calls.clone().unwrap_or_default();
-            if calls.is_empty() {
-                final_output = reply_msg.content.unwrap_or_default().trim().to_string();
-                break;
-            }
-
-            messages.push(reply_msg);
-            for call in calls {
-                let tool_name = call.function.name;
-                let call_id = if call.id.is_empty() {
-                    format!("call_{tool_name}")
-                } else {
-                    call.id
-                };
-                tools_used.push(tool_name.clone());
-
-                let args_preview = compact_preview(&call.function.arguments, 60);
-                on_event(AgentEvent::ToolStart {
-                    name: tool_name.clone(),
-                    args_preview,
-                });
-                let started = Instant::now();
-
-                let tool_result = match parse_tool_arguments(&call.function.arguments) {
-                    Ok(args) => {
-                        debug!(turn = turns, tool = %tool_name, "Executing tool");
-                        self.tools.execute(&tool_name, args).await
-                    }
-                    Err(e) => {
-                        format!("ValidationError for '{tool_name}': {e}. Pass a valid JSON object matching the tool schema.")
-                    }
-                };
-                let ok = !tool_result.starts_with("ToolError")
-                    && !tool_result.starts_with("ValidationError");
-                on_event(AgentEvent::ToolEnd {
-                    name: tool_name.clone(),
-                    ok,
-                    duration_ms: started.elapsed().as_millis(),
-                    summary: compact_preview(&tool_result, 80),
-                });
-
-                messages.push(ChatMessage::tool_result(call_id, tool_name, tool_result));
-            }
-        }
-
-        if final_output.is_empty() {
-            on_event(AgentEvent::Thinking {
-                turn: turns + 1,
-                model: llm.primary_model.clone(),
-            });
-            let (model_name, summary) = llm
-                .complete_stream(&messages, &[], |delta| match delta {
-                    StreamDelta::Reasoning => on_event(AgentEvent::ReasoningDelta),
-                    StreamDelta::Content(c) => on_event(AgentEvent::TokenDelta(c)),
-                })
-                .await?;
-            used_model = model_name;
-            final_output = summary.content.unwrap_or_default().trim().to_string();
-        }
-
-        if final_output.is_empty() && !tools_used.is_empty() {
-            final_output = "Done. Action completed.".to_string();
-            on_event(AgentEvent::TokenDelta(final_output.clone()));
-        }
+        let final_reasoning = out.reasoning.trim().to_string();
+        let final_output = out.content.trim().to_string();
 
         if !final_output.is_empty() {
             self.append_history(session_id, trimmed, &final_output, cfg.history_turns)
@@ -299,34 +299,22 @@ impl Agent {
                     session_id: session_id.to_string(),
                     source: source.to_string(),
                     model: used_model.clone(),
+                    reasoning: final_reasoning.clone(),
                     user: trimmed.to_string(),
                     assistant: final_output.clone(),
-                    tools_used: tools_used.clone(),
                 },
             );
         }
 
-        info!(session = %session_id, source = %source, model = %used_model, turns, tools = ?tools_used, "Turn completed");
+        info!(session = %session_id, source = %source, model = %used_model, "Chat turn completed");
 
         Ok(AgentReply {
             session_id: session_id.to_string(),
             source: source.to_string(),
             model: used_model,
+            reasoning: final_reasoning,
             output: final_output,
-            tools_used,
-            turns,
         })
-    }
-
-    fn compile_system_prompt(&self, prompt: &str, cfg: &AppConfig) -> String {
-        let skill_block = self
-            .skills
-            .compile_for_prompt(prompt, cfg.max_matched_skills);
-        if skill_block.is_empty() {
-            cfg.system_prompt.clone()
-        } else {
-            format!("{}\n\n{}", cfg.system_prompt, skill_block)
-        }
     }
 
     async fn load_or_get_history(&self, session_id: &str, cfg: &AppConfig) -> Vec<ChatMessage> {
@@ -376,7 +364,7 @@ impl Agent {
         cfg.sessions_dir().join(format!("{safe}.jsonl"))
     }
 
-    fn read_history_from_disk(&self, session_id: &str, cfg: &AppConfig) -> Vec<ChatMessage> {
+    fn read_recent_records(session_id: &str, cfg: &AppConfig) -> Vec<TurnRecord> {
         let path = Self::session_path_for(cfg, session_id);
         let Ok(raw) = fs::read_to_string(path) else {
             return Vec::new();
@@ -389,6 +377,11 @@ impl Agent {
             let keep_from = records.len() - cfg.history_turns;
             records = records.split_off(keep_from);
         }
+        records
+    }
+
+    fn read_history_from_disk(&self, session_id: &str, cfg: &AppConfig) -> Vec<ChatMessage> {
+        let records = Self::read_recent_records(session_id, cfg);
         let mut msgs = Vec::with_capacity(records.len() * 2);
         for rec in records {
             msgs.push(ChatMessage::user(rec.user));
@@ -410,124 +403,22 @@ impl Agent {
     }
 }
 
-fn compact_preview(raw: &str, max_chars: usize) -> String {
-    let single_line: String = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if single_line.chars().count() <= max_chars {
-        single_line
-    } else {
-        let head: String = single_line.chars().take(max_chars).collect();
-        format!("{head}…")
-    }
-}
-
-/// Helper JSON summary for health/tools inspections.
-pub fn mcp_status_json(tools: &ToolRegistry) -> serde_json::Value {
-    json!({
-        "connected_servers": tools.mcp().connected_servers(),
-        "failed_servers": tools.mcp().failed_servers(),
-        "total_tools": tools.all_definitions().len()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{extract::State, routing::post, Json, Router};
-    use serde_json::Value;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use axum::{http::header, routing::post, Router};
     use tempfile::tempdir;
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    async fn executes_tool_loop_against_mock_openai_server() {
-        let dir = tempdir().unwrap();
-        let target_file = dir.path().join("note.txt");
-        fs::write(&target_file, "rust agent ready").unwrap();
-
-        let step = Arc::new(AtomicUsize::new(0));
-        let app = Router::new()
-            .route(
-                "/chat/completions",
-                post(
-                    |State(counter): State<Arc<AtomicUsize>>, Json(_body): Json<Value>| async move {
-                        let n = counter.fetch_add(1, Ordering::SeqCst);
-                        if n == 0 {
-                            Json(json!({
-                                "choices": [{
-                                    "message": {
-                                        "role": "assistant",
-                                        "content": null,
-                                        "tool_calls": [{
-                                            "id": "call_1",
-                                            "type": "function",
-                                            "function": {
-                                                "name": "read_file",
-                                                "arguments": "{\"path\":\"note.txt\"}"
-                                            }
-                                        }]
-                                    }
-                                }]
-                            }))
-                        } else {
-                            Json(json!({
-                                "choices": [{
-                                    "message": {
-                                        "role": "assistant",
-                                        "content": "Verified: note.txt says rust agent ready."
-                                    }
-                                }]
-                            }))
-                        }
-                    },
-                ),
-            )
-            .with_state(step);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-
-        let mut cfg = AppConfig::default();
-        cfg.home_dir = dir.path().join("home");
-        cfg.workspace_dir = dir.path().to_path_buf();
-        cfg.openai_base_url = format!("http://{addr}");
-        cfg.openai_api_key = "test-key".to_string();
-        cfg.openai_model = "mock-model".to_string();
-
-        let llm = LlmClient::new(
-            cfg.openai_base_url.clone(),
-            cfg.openai_api_key.clone(),
-            cfg.openai_model.clone(),
-            vec![],
-            0.0,
-        )
-        .unwrap();
-        let mcp = Arc::new(crate::mcp::McpManager::default());
-        let tools = Arc::new(ToolRegistry::new(cfg.clone(), mcp).unwrap());
-        let skills = SkillRegistry::load(&cfg.workspace_dir, &[]);
-        let agent = Agent::new(cfg, llm, skills, tools);
-
-        let reply = agent.run("test-session", "test", "Check note.txt").await.unwrap();
-        assert_eq!(reply.output, "Verified: note.txt says rust agent ready.");
-        assert_eq!(reply.tools_used, vec!["read_file"]);
-        assert_eq!(reply.turns, 2);
-    }
-
-    #[tokio::test]
-    async fn streams_sse_tokens_live_to_event_listener() {
-        use axum::http::header;
-
+    async fn streams_sse_reasoning_and_tokens_live() {
         let dir = tempdir().unwrap();
         let app = Router::new().route(
             "/chat/completions",
             post(|| async {
                 let sse = concat!(
-                    "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"reasoning\":\"checking \"}}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{\"reasoning\":\"now\"}}]}\n\n",
                     "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
                     "data: {\"choices\":[{\"delta\":{\"content\":\"LightBot!\"}}]}\n\n",
                     "data: [DONE]\n\n"
@@ -557,24 +448,22 @@ mod tests {
             0.0,
         )
         .unwrap();
-        let mcp = Arc::new(crate::mcp::McpManager::default());
-        let tools = Arc::new(ToolRegistry::new(cfg.clone(), mcp).unwrap());
-        let skills = SkillRegistry::load(&cfg.workspace_dir, &[]);
-        let agent = Agent::new(cfg, llm, skills, tools);
+        let agent = Agent::new(cfg, llm);
 
+        let mut thoughts = Vec::new();
         let mut tokens = Vec::new();
-        let mut saw_reasoning = false;
         let reply = agent
             .run_with_events("sse-session", "test", "hi", |ev| match ev {
-                AgentEvent::ReasoningDelta => saw_reasoning = true,
+                AgentEvent::ReasoningDelta(r) => thoughts.push(r),
                 AgentEvent::TokenDelta(tok) => tokens.push(tok),
                 _ => {}
             })
             .await
             .unwrap();
 
-        assert!(saw_reasoning);
+        assert_eq!(thoughts, vec!["checking ", "now"]);
         assert_eq!(tokens, vec!["Hello ", "LightBot!"]);
+        assert_eq!(reply.reasoning, "checking now");
         assert_eq!(reply.output, "Hello LightBot!");
     }
 }

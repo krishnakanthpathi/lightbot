@@ -3,9 +3,8 @@
 //! Precedence (highest wins):
 //! 1. Process environment variables (`OPENAI_*`, `LIGHTBOT_*`)
 //! 2. Local `./.env` and `~/.lightbot/.env`
-//! 3. `~/.maxi/.env` (optional fallback if `~/.lightbot/config.json` does not exist)
-//! 4. `~/.lightbot/config.json`
-//! 5. Built-in defaults
+//! 3. `~/.lightbot/config.json`
+//! 4. Built-in defaults
 
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -26,44 +25,12 @@ pub struct AppConfig {
     pub openai_model: String,
     pub fallback_models: Vec<String>,
     pub temperature: f32,
-    pub max_turns: usize,
     pub history_turns: usize,
-    pub shell_timeout_secs: u64,
-    pub restrict_workspace: bool,
-    pub auto_lmem_recall: bool,
-    pub max_matched_skills: usize,
     pub system_prompt: String,
-    pub mcp_config_path: Option<PathBuf>,
-    pub gateways: GatewaysConfig,
     #[serde(skip)]
     pub config_source: String,
     #[serde(skip)]
     pub config_file_path: PathBuf,
-}
-
-/// Configuration for outbound/inbound chat gateways.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GatewaysConfig {
-    pub whatsapp_mcp_server: String,
-    pub discord_mcp_server: String,
-    pub telegram_bot_token: String,
-    pub telegram_allow_from: Vec<String>,
-    pub discord_bot_token: String,
-    pub discord_allow_from: Vec<String>,
-}
-
-impl Default for GatewaysConfig {
-    fn default() -> Self {
-        Self {
-            whatsapp_mcp_server: "whatsapp-mcp".to_string(),
-            discord_mcp_server: "discord-bot-mcp".to_string(),
-            telegram_bot_token: String::new(),
-            telegram_allow_from: Vec::new(),
-            discord_bot_token: String::new(),
-            discord_allow_from: Vec::new(),
-        }
-    }
 }
 
 impl Default for AppConfig {
@@ -76,20 +43,13 @@ impl Default for AppConfig {
             home_dir,
             workspace_dir,
             bind_addr: "127.0.0.1:4849".to_string(),
-            openai_base_url: "http://localhost:11434/v1".to_string(),
+            openai_base_url: "http://127.0.0.1:11434/v1".to_string(),
             openai_api_key: "ollama".to_string(),
             openai_model: "llama3.2".to_string(),
             fallback_models: Vec::new(),
             temperature: 0.2,
-            max_turns: 8,
-            history_turns: 6,
-            shell_timeout_secs: 30,
-            restrict_workspace: false,
-            auto_lmem_recall: false,
-            max_matched_skills: 3,
+            history_turns: 12,
             system_prompt: DEFAULT_SYSTEM_PROMPT.to_string(),
-            mcp_config_path: None,
-            gateways: GatewaysConfig::default(),
             config_source: "defaults".to_string(),
             config_file_path,
         }
@@ -97,31 +57,8 @@ impl Default for AppConfig {
 }
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "\
-You are LightBot, a minimal, accurate, tool-using personal AI assistant.\n\
-Rules:\n\
-1. Give short, direct answers in plain simple English.\n\
-2. Never fabricate file paths, command outputs, or tool results. Use tools to verify.\n\
-3. If a tool returns a validation error, fix your arguments and retry.\n\
-4. Only store memories with lmem_remember when the user explicitly asks or confirms.\n\
-5. If requirements or targets (recipient, path, command impact) are unclear, ask before acting.";
-
-/// Definition of one MCP server inside `mcp_config.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpServerConfig {
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub env: HashMap<String, String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct McpConfigWrapper {
-    #[serde(rename = "mcpServers")]
-    mcp_servers: Option<HashMap<String, McpServerConfig>>,
-    #[serde(flatten)]
-    flat: HashMap<String, serde_json::Value>,
-}
+You are LightBot, a minimal, clear AI assistant.\n\
+Give short, direct answers in plain simple English unless asked for more detail.";
 
 impl AppConfig {
     /// Load configuration from disk, `.env` files, and process environment.
@@ -150,15 +87,7 @@ impl AppConfig {
             cfg = parsed;
         }
 
-        // Load .env fallbacks. When ~/.lightbot/config.json already exists, do not let
-        // ~/.maxi/.env silently override user's explicit LightBot config.
         let mut env_map: HashMap<String, (String, String)> = HashMap::new();
-        if !has_json_file {
-            if let Some(user_home) = dirs::home_dir() {
-                let maxi_env = user_home.join(".maxi").join(".env");
-                merge_env_file_with_source(&maxi_env, &mut env_map);
-            }
-        }
         merge_env_file_with_source(&cfg.home_dir.join(".env"), &mut env_map);
         merge_env_file_with_source(Path::new(".env"), &mut env_map);
 
@@ -200,24 +129,11 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        if let Some((v, _)) = resolve("TELEGRAM_BOT_TOKEN") {
-            cfg.gateways.telegram_bot_token = v;
-        }
-        if let Some((v, _)) = resolve("DISCORD_BOT_TOKEN") {
-            cfg.gateways.discord_bot_token = v;
-        }
-        if let Some((v, _)) = resolve("LIGHTBOT_MCP_CONFIG") {
-            cfg.mcp_config_path = Some(PathBuf::from(v));
-        }
 
-        // Auto-create default ~/.lightbot/config.json and workspace on first run
-        // so `open ~/.lightbot/config.json` always finds a real editable file.
         if config_override.is_none() && !cfg.config_file_path.exists() {
             let _ = fs::create_dir_all(&cfg.workspace_dir);
-            if cfg.save().is_ok() {
-                if cfg.config_source == "defaults" {
-                    cfg.config_source = cfg.config_file_path.display().to_string();
-                }
+            if cfg.save().is_ok() && cfg.config_source == "defaults" {
+                cfg.config_source = cfg.config_file_path.display().to_string();
             }
         }
 
@@ -239,15 +155,23 @@ impl AppConfig {
         Ok(self.config_file_path.clone())
     }
 
-    /// Set a known config key (`url`, `model`, `key`, `fallbacks`, `temperature`, `restrict-workspace`).
+    /// Set a known config key (`url`, `model`, `key`, `fallbacks`, `temperature`, `history-turns`, `system-prompt`, `bind`).
     pub fn set_field(&mut self, key: &str, value: &str) -> Result<&'static str> {
         match key.trim().to_lowercase().as_str() {
             "url" | "base-url" | "base_url" | "llm-url" | "openai_base_url" => {
-                self.openai_base_url = value.trim().trim_end_matches('/').to_string();
+                let normalized = value.trim().trim_end_matches('/').to_string();
+                if normalized.is_empty() {
+                    return Err(anyhow!("openai_base_url cannot be empty"));
+                }
+                self.openai_base_url = normalized;
                 Ok("openai_base_url")
             }
             "model" | "llm-model" | "openai_model" => {
-                self.openai_model = value.trim().to_string();
+                let model = value.trim().to_string();
+                if model.is_empty() {
+                    return Err(anyhow!("openai_model cannot be empty"));
+                }
+                self.openai_model = model;
                 Ok("openai_model")
             }
             "key" | "api-key" | "api_key" | "llm-key" | "openai_api_key" => {
@@ -263,34 +187,38 @@ impl AppConfig {
                 Ok("fallback_models")
             }
             "temperature" | "temp" => {
-                self.temperature = value
+                let temp = value
                     .trim()
                     .parse::<f32>()
                     .context("temperature must be a number like 0.2")?;
+                if !(0.0..=2.0).contains(&temp) {
+                    return Err(anyhow!("temperature must be between 0.0 and 2.0"));
+                }
+                self.temperature = temp;
                 Ok("temperature")
             }
-            "restrict-workspace" | "restrict_workspace" => {
-                self.restrict_workspace = matches!(
-                    value.trim().to_lowercase().as_str(),
-                    "true" | "1" | "yes" | "on"
-                );
-                Ok("restrict_workspace")
+            "history-turns" | "history_turns" => {
+                self.history_turns = value
+                    .trim()
+                    .parse::<usize>()
+                    .context("history_turns must be a non-negative integer")?;
+                Ok("history_turns")
             }
-            "telegram-token" | "telegram_bot_token" => {
-                self.gateways.telegram_bot_token = value.trim().to_string();
-                Ok("gateways.telegram_bot_token")
+            "system-prompt" | "system_prompt" => {
+                self.system_prompt = value.trim().to_string();
+                Ok("system_prompt")
             }
-            "discord-token" | "discord_bot_token" => {
-                self.gateways.discord_bot_token = value.trim().to_string();
-                Ok("gateways.discord_bot_token")
+            "bind" | "bind-addr" | "bind_addr" => {
+                self.bind_addr = value.trim().to_string();
+                Ok("bind_addr")
             }
             other => Err(anyhow!(
-                "Unknown config key '{other}'. Valid keys: url, model, key, fallbacks, temperature, restrict-workspace, telegram-token, discord-token"
+                "Unknown config key '{other}'. Valid keys: url, model, key, fallbacks, temperature, history-turns, system-prompt, bind"
             )),
         }
     }
 
-    /// Apply a provider preset (`ollama`, `groq`, `openrouter`).
+    /// Apply a provider preset (`ollama`, `groq`, `openrouter`, `openai`).
     pub fn apply_preset(&mut self, preset: &str) -> Result<&'static str> {
         match preset.trim().to_lowercase().as_str() {
             "ollama" => {
@@ -312,8 +240,13 @@ impl AppConfig {
                 self.openai_model = "openrouter/free".to_string();
                 Ok("openrouter (https://openrouter.ai/api/v1)")
             }
+            "openai" => {
+                self.openai_base_url = "https://api.openai.com/v1".to_string();
+                self.openai_model = "gpt-4o-mini".to_string();
+                Ok("openai (https://api.openai.com/v1)")
+            }
             other => Err(anyhow!(
-                "Unknown preset '{other}'. Valid presets: ollama, groq, openrouter"
+                "Unknown preset '{other}'. Valid presets: ollama, groq, openrouter, openai"
             )),
         }
     }
@@ -321,65 +254,6 @@ impl AppConfig {
     /// Returns a masked version of the API key for safe display.
     pub fn masked_api_key(&self) -> String {
         mask_secret(&self.openai_api_key)
-    }
-
-    /// Returns the first existing MCP configuration path.
-    pub fn resolve_mcp_config_path(&self) -> Option<PathBuf> {
-        if let Some(explicit) = &self.mcp_config_path {
-            if explicit.is_file() {
-                return Some(explicit.clone());
-            }
-        }
-        let local_mcp = PathBuf::from("mcp_config.json");
-        if local_mcp.is_file() {
-            return Some(local_mcp);
-        }
-        let own_mcp = self.home_dir.join("mcp_config.json");
-        if own_mcp.is_file() {
-            return Some(own_mcp);
-        }
-        if let Some(user_home) = dirs::home_dir() {
-            let maxi_mcp = user_home.join(".maxi").join("mcp_config.json");
-            if maxi_mcp.is_file() {
-                return Some(maxi_mcp);
-            }
-        }
-        None
-    }
-
-    /// Loads MCP server definitions from the resolved `mcp_config.json`.
-    pub fn load_mcp_servers(&self) -> Result<HashMap<String, McpServerConfig>> {
-        let Some(path) = self.resolve_mcp_config_path() else {
-            return Ok(HashMap::new());
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("Failed reading MCP config {}", path.display()))?;
-        let wrapper: McpConfigWrapper = serde_json::from_str(&raw)
-            .with_context(|| format!("Invalid JSON in {}", path.display()))?;
-
-        if let Some(servers) = wrapper.mcp_servers {
-            return Ok(servers);
-        }
-
-        let mut servers = HashMap::new();
-        for (name, val) in wrapper.flat {
-            if let Ok(srv) = serde_json::from_value::<McpServerConfig>(val) {
-                servers.insert(name, srv);
-            }
-        }
-        Ok(servers)
-    }
-
-    /// Returns candidate skill directories (workspace skills first, then ~/.maxi/skills).
-    pub fn skill_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs_out = vec![self.workspace_dir.join("skills")];
-        if let Some(user_home) = dirs::home_dir() {
-            let maxi_skills = user_home.join(".maxi").join("skills");
-            if maxi_skills.is_dir() {
-                dirs_out.push(maxi_skills);
-            }
-        }
-        dirs_out
     }
 
     /// Returns directory for persisted session JSONL files.
@@ -474,32 +348,21 @@ mod tests {
     }
 
     #[test]
-    fn parses_mcp_config_wrapper() {
-        let dir = tempdir().unwrap();
-        let mcp_path = dir.path().join("mcp_config.json");
-        fs::write(
-            &mcp_path,
-            r#"{"mcpServers":{"whatsapp-mcp":{"command":"python3","args":["server.py"],"env":{"A":"1"}}}}"#,
-        )
-        .unwrap();
-
-        let mut cfg = AppConfig::default();
-        cfg.mcp_config_path = Some(mcp_path);
-        let servers = cfg.load_mcp_servers().unwrap();
-        assert!(servers.contains_key("whatsapp-mcp"));
-        assert_eq!(servers["whatsapp-mcp"].args, vec!["server.py"]);
-    }
-
-    #[test]
-    fn saves_and_reloads_config_json() {
+    fn saves_reloads_and_ignores_legacy_json_fields() {
         let dir = tempdir().unwrap();
         let cfg_path = dir.path().join("config.json");
-        let mut cfg = AppConfig::default();
-        cfg.home_dir = dir.path().to_path_buf();
-        cfg.config_file_path = cfg_path.clone();
-        cfg.apply_preset("groq").unwrap();
-        cfg.set_field("key", "gsk_1234567890abcd").unwrap();
-        cfg.save().unwrap();
+        fs::write(
+            &cfg_path,
+            r#"{
+                "openai_base_url": "https://api.groq.com/openai/v1",
+                "openai_api_key": "gsk_1234567890abcd",
+                "openai_model": "openai/gpt-oss-120b",
+                "max_turns": 8,
+                "restrict_workspace": false,
+                "gateways": { "telegram_bot_token": "old" }
+            }"#,
+        )
+        .unwrap();
 
         let loaded = AppConfig::load(Some(&cfg_path)).unwrap();
         assert_eq!(loaded.openai_base_url, "https://api.groq.com/openai/v1");
