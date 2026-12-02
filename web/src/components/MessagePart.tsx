@@ -25,7 +25,12 @@ export function MessagePart({ part, defaultThoughtsOpen }: MessagePartProps) {
         />
       );
     case 'text':
-      return <MarkdownText text={part.text} />;
+      return (
+        <MarkdownText
+          text={part.text}
+          isStreaming={part.state === 'streaming'}
+        />
+      );
     default:
       return null;
   }

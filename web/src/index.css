@@ -40,6 +40,20 @@
   --accent-contrast-light: #ffffff;
   --accent-contrast-dark: #09090b;
 
+  --code-bg-light: #f5f5f7;
+  --code-bg-dark: #111114;
+
+  --hl-keyword-light: #111114;
+  --hl-keyword-dark: #ffffff;
+  --hl-string-light: #3f3f46;
+  --hl-string-dark: #d4d4d8;
+  --hl-comment-light: #71717a;
+  --hl-comment-dark: #71717a;
+  --hl-title-light: #18181b;
+  --hl-title-dark: #e4e4e7;
+  --hl-number-light: #52525b;
+  --hl-number-dark: #a1a1aa;
+
   /* Specific semantic status colors (reserved strictly for status/tool states) */
   --status-calling-light: #b45309;
   --status-calling-dark: #facc15;
@@ -60,6 +74,12 @@
   --text-muted: var(--text-muted-light);
   --accent: var(--accent-light);
   --accent-contrast: var(--accent-contrast-light);
+  --code-bg: var(--code-bg-light);
+  --hl-keyword: var(--hl-keyword-light);
+  --hl-string: var(--hl-string-light);
+  --hl-comment: var(--hl-comment-light);
+  --hl-title: var(--hl-title-light);
+  --hl-number: var(--hl-number-light);
   --status-calling: var(--status-calling-light);
   --status-error: var(--status-error-light);
   --status-success: var(--status-success-light);
@@ -79,6 +99,12 @@
     --text-muted: var(--text-muted-dark);
     --accent: var(--accent-dark);
     --accent-contrast: var(--accent-contrast-dark);
+    --code-bg: var(--code-bg-dark);
+    --hl-keyword: var(--hl-keyword-dark);
+    --hl-string: var(--hl-string-dark);
+    --hl-comment: var(--hl-comment-dark);
+    --hl-title: var(--hl-title-dark);
+    --hl-number: var(--hl-number-dark);
     --status-calling: var(--status-calling-dark);
     --status-error: var(--status-error-dark);
     --status-success: var(--status-success-dark);
@@ -99,6 +125,12 @@
     --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
     --accent-contrast: light-dark(var(--accent-contrast-light), var(--accent-contrast-dark));
+    --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+    --hl-keyword: light-dark(var(--hl-keyword-light), var(--hl-keyword-dark));
+    --hl-string: light-dark(var(--hl-string-light), var(--hl-string-dark));
+    --hl-comment: light-dark(var(--hl-comment-light), var(--hl-comment-dark));
+    --hl-title: light-dark(var(--hl-title-light), var(--hl-title-dark));
+    --hl-number: light-dark(var(--hl-number-light), var(--hl-number-dark));
     --status-calling: light-dark(var(--status-calling-light), var(--status-calling-dark));
     --status-error: light-dark(var(--status-error-light), var(--status-error-dark));
     --status-success: light-dark(var(--status-success-light), var(--status-success-dark));
@@ -271,15 +303,131 @@ dialog.settings-dashboard::backdrop {
 }
 
 .prose-chat pre {
-  margin: 0.75em 0;
-  border-radius: 10px;
-  overflow-x: auto;
-  background-color: #111114;
-  color: #f4f4f6;
-  border: 1px solid #2b2b32;
-  padding: 0.85rem 1rem;
-  font-size: 0.84rem;
-  line-height: 1.5;
+  margin: 0;
+}
+
+/* Dracula syntax highlighting for CodeViewer (fixed dark surface per component-specific color-scheme) */
+.code-viewer {
+  color-scheme: dark;
+  background-color: #282a36;
+  color: #f8f8f2;
+}
+
+.hljs {
+  color: #f8f8f2;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #6272a4;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst,
+.hljs-operator,
+.hljs-meta .hljs-keyword {
+  color: #ff79c6;
+  font-weight: 600;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-addition {
+  color: #50fa7b;
+}
+
+.hljs-built_in,
+.hljs-type,
+.hljs-title.class_,
+.hljs-class .hljs-title,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: #8be9fd;
+}
+
+.hljs-string,
+.hljs-meta .hljs-string,
+.hljs-regexp {
+  color: #f1fa8c;
+}
+
+.hljs-number,
+.hljs-literal {
+  color: #bd93f9;
+}
+
+.hljs-params,
+.hljs-attr,
+.hljs-attribute {
+  color: #ffb86c;
+}
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag {
+  color: #f8f8f2;
+}
+
+.hljs-deletion {
+  color: #ff5555;
+}
+
+/* Responsive Monochrome Mermaid SVG container */
+.mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.mermaid-canvas svg text,
+.mermaid-canvas svg tspan {
+  fill: var(--text-primary);
+}
+
+.mermaid-canvas svg .node rect,
+.mermaid-canvas svg .node circle,
+.mermaid-canvas svg .node ellipse,
+.mermaid-canvas svg .node polygon,
+.mermaid-canvas svg .node path,
+.mermaid-canvas svg .actor {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.25px;
+}
+
+.mermaid-canvas svg .cluster rect {
+  fill: var(--bg-sidebar);
+  stroke: var(--border-subtle);
+}
+
+.mermaid-canvas svg .edgePath path,
+.mermaid-canvas svg .flowchart-link,
+.mermaid-canvas svg .messageLine0,
+.mermaid-canvas svg .messageLine1 {
+  stroke: var(--text-muted);
+  fill: none;
+  stroke-width: 1.4px;
+}
+
+.mermaid-canvas svg marker path,
+.mermaid-canvas svg .arrowheadPath {
+  fill: var(--text-muted);
+  stroke: var(--text-muted);
+}
+
+.mermaid-canvas svg .edgeLabel rect,
+.mermaid-canvas svg .labelBkg {
+  fill: var(--bg-surface);
+  stroke: none;
 }
 
 .prose-chat blockquote {
