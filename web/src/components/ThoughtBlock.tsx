@@ -1,18 +1,42 @@
 import { ChevronDown, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface ThoughtBlockProps {
   text: string;
   isStreaming: boolean;
   defaultOpen?: boolean;
+  forceOpen?: boolean;
 }
 
 export function ThoughtBlock({
   text,
   isStreaming,
   defaultOpen = true,
+  forceOpen = false,
 }: ThoughtBlockProps) {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [isOpen, setIsOpen] = useState(() =>
+    forceOpen ? true : isStreaming ? defaultOpen : false,
+  );
+  const prevStreamingRef = useRef(isStreaming);
+  const prevForceOpenRef = useRef(forceOpen);
+
+  useEffect(() => {
+    if (forceOpen && !prevForceOpenRef.current) {
+      setIsOpen(true);
+    } else if (!forceOpen && prevForceOpenRef.current && !isStreaming) {
+      setIsOpen(false);
+    }
+    prevForceOpenRef.current = forceOpen;
+  }, [forceOpen, isStreaming]);
+
+  useEffect(() => {
+    // Auto-collapse once thinking finishes unless Verbose mode keeps steps open.
+    if (prevStreamingRef.current && !isStreaming && !forceOpen) {
+      setIsOpen(false);
+    }
+    prevStreamingRef.current = isStreaming;
+  }, [isStreaming, forceOpen]);
+
   const trimmed = text.trim();
   if (!trimmed && !isStreaming) {
     return null;

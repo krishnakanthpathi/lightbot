@@ -6,7 +6,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { BotConfig, SendShortcut } from '../types/config';
+import { CONVERSATION_WIDTH_CLASS } from '../hooks/usePreferences';
+import type {
+  BotConfig,
+  ConversationWidthPreference,
+  SendShortcut,
+} from '../types/config';
 
 interface ChatComposerProps {
   input: string;
@@ -17,6 +22,7 @@ interface ChatComposerProps {
   config: BotConfig | null;
   availableModels: string[];
   fetchingModels: boolean;
+  conversationWidth: ConversationWidthPreference;
   sendShortcut: SendShortcut;
   onFetchModels: () => void;
   onSelectModel: (model: string) => Promise<void>;
@@ -32,6 +38,7 @@ export function ChatComposer({
   config,
   availableModels,
   fetchingModels,
+  conversationWidth,
   sendShortcut,
   onFetchModels,
   onSelectModel,
@@ -122,7 +129,7 @@ export function ChatComposer({
       <form
         ref={formRef}
         onSubmit={handleFormSubmit}
-        className="max-w-3xl mx-auto rounded-2xl border p-3"
+        className={`${CONVERSATION_WIDTH_CLASS[conversationWidth]} mx-auto rounded-2xl border p-3`}
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',

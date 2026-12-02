@@ -280,8 +280,8 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
         <pre
           className="m-0 p-3 overflow-x-auto text-[13px] leading-[1.55] font-mono whitespace-pre"
           style={{
-            backgroundColor: '#282a36',
-            color: '#f8f8f2',
+            backgroundColor: 'var(--code-bg)',
+            color: 'var(--code-fg)',
           }}
         >
           <code>{cleanCode}</code>

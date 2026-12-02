@@ -104,27 +104,27 @@ export function CodeViewer({ code, language }: CodeViewerProps) {
     <div
       className="code-viewer my-3 rounded-xl border overflow-hidden"
       style={{
-        backgroundColor: '#282a36',
-        borderColor: '#44475a',
-        color: '#f8f8f2',
+        backgroundColor: 'var(--code-bg)',
+        borderColor: 'var(--code-border)',
+        color: 'var(--code-fg)',
       }}
     >
       <div
         className="flex items-center justify-between gap-2 px-3 py-1.5 border-b text-xs"
         style={{
-          backgroundColor: '#21222c',
-          borderColor: '#44475a',
-          color: '#6272a4',
+          backgroundColor: 'var(--code-header-bg)',
+          borderColor: 'var(--code-border)',
+          color: 'var(--hl-comment)',
         }}
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="font-mono text-[11px] font-medium lowercase truncate"
-            style={{ color: '#f8f8f2' }}
+            style={{ color: 'var(--code-fg)' }}
           >
             {detectedLang}
           </span>
-          <span className="text-[11px]" style={{ color: '#6272a4' }}>
+          <span className="text-[11px]" style={{ color: 'var(--hl-comment)' }}>
             · {lines.length} {lines.length === 1 ? 'line' : 'lines'}
           </span>
         </div>
@@ -135,9 +135,9 @@ export function CodeViewer({ code, language }: CodeViewerProps) {
           aria-label={copied ? 'Copied code' : `Copy ${detectedLang} code`}
           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border cursor-pointer min-h-[26px] shrink-0"
           style={{
-            backgroundColor: '#282a36',
-            borderColor: '#44475a',
-            color: copied ? '#50fa7b' : '#f8f8f2',
+            backgroundColor: 'var(--code-bg)',
+            borderColor: 'var(--code-border)',
+            color: copied ? '#50fa7b' : 'var(--code-fg)',
           }}
         >
           {copied ? (
@@ -160,8 +160,8 @@ export function CodeViewer({ code, language }: CodeViewerProps) {
             aria-hidden="true"
             className="select-none py-3 pl-3 pr-2.5 text-right border-r shrink-0 tabular-nums"
             style={{
-              borderColor: '#44475a',
-              color: '#6272a4',
+              borderColor: 'var(--code-border)',
+              color: 'var(--hl-comment)',
             }}
           >
             {lines.map((_, idx) => (

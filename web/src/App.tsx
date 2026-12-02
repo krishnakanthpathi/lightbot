@@ -10,7 +10,12 @@ import { Sidebar } from './components/Sidebar';
 import { useConfig } from './hooks/useConfig';
 import { type Conversation, useConversations } from './hooks/useConversations';
 import { usePreferences } from './hooks/usePreferences';
-import type { BotConfig, SendShortcut } from './types/config';
+import type {
+  BotConfig,
+  ConversationStepsPreference,
+  ConversationWidthPreference,
+  SendShortcut,
+} from './types/config';
 
 interface ChatWorkspaceProps {
   conversation: Conversation;
@@ -18,6 +23,8 @@ interface ChatWorkspaceProps {
   availableModels: string[];
   fetchingModels: boolean;
   defaultThoughtsOpen: boolean;
+  conversationSteps: ConversationStepsPreference;
+  conversationWidth: ConversationWidthPreference;
   autoScroll: boolean;
   density: 'comfortable' | 'compact';
   sendShortcut: SendShortcut;
@@ -33,6 +40,8 @@ function ChatWorkspace({
   availableModels,
   fetchingModels,
   defaultThoughtsOpen,
+  conversationSteps,
+  conversationWidth,
   autoScroll,
   density,
   sendShortcut,
@@ -88,6 +97,8 @@ function ChatWorkspace({
         status={status}
         error={error}
         defaultThoughtsOpen={defaultThoughtsOpen}
+        conversationSteps={conversationSteps}
+        conversationWidth={conversationWidth}
         autoScroll={autoScroll}
         density={density}
         onRetry={() => void regenerate()}
@@ -103,6 +114,7 @@ function ChatWorkspace({
         config={config}
         availableModels={availableModels}
         fetchingModels={fetchingModels}
+        conversationWidth={conversationWidth}
         sendShortcut={sendShortcut}
         onFetchModels={onFetchModels}
         onSelectModel={onSelectModel}
@@ -116,7 +128,14 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
-  const { prefs, updatePref } = usePreferences();
+  const {
+    prefs,
+    effectiveIsDark,
+    updatePref,
+    selectDarkPreset,
+    selectLightPreset,
+    updateThemeColor,
+  } = usePreferences();
   const {
     conversations,
     activeConversation,
@@ -210,6 +229,8 @@ export function App() {
           availableModels={availableModels}
           fetchingModels={fetchingModels}
           defaultThoughtsOpen={prefs.defaultThoughtsOpen}
+          conversationSteps={prefs.conversationSteps}
+          conversationWidth={prefs.conversationWidth}
           autoScroll={prefs.autoScroll}
           density={prefs.density}
           sendShortcut={prefs.sendShortcut}
@@ -228,7 +249,11 @@ export function App() {
         modelsError={modelsError}
         fetchingModels={fetchingModels}
         prefs={prefs}
+        effectiveIsDark={effectiveIsDark}
         onUpdatePref={updatePref}
+        onSelectDarkPreset={selectDarkPreset}
+        onSelectLightPreset={selectLightPreset}
+        onUpdateThemeColor={updateThemeColor}
         onClearAllChats={clearAllConversations}
         onFetchModels={(opts) => void fetchModels(opts)}
         onClearModels={clearModels}

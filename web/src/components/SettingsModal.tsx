@@ -1,30 +1,47 @@
 import {
+  ChevronDown,
   Cpu,
   Database,
   Eye,
   EyeOff,
   Keyboard,
   MessageSquareText,
+  Monitor,
+  Moon,
   Palette,
   Plug,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Wrench,
   X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelsLookupOptions } from '../hooks/useConfig';
+import {
+  DARK_THEME_PRESETS,
+  LIGHT_THEME_PRESETS,
+} from '../hooks/usePreferences';
 import type {
   BotConfig,
   ConfigPatch,
+  ContrastPreference,
+  ConversationStepsPreference,
+  ConversationWidthPreference,
+  DarkThemePreset,
+  FontFamilyPreference,
+  FontSizePreference,
+  LightThemePreset,
   MessageDensity,
   PresetName,
   SendShortcut,
+  ThemeColors,
   ThemePreference,
   UiPreferences,
 } from '../types/config';
+import { CodeViewer } from './CodeViewer';
 
 type SettingsTab =
   | 'general'
@@ -45,9 +62,17 @@ interface SettingsModalProps {
   modelsError: string | null;
   fetchingModels: boolean;
   prefs: UiPreferences;
+  effectiveIsDark: boolean;
   onUpdatePref: <K extends keyof UiPreferences>(
     key: K,
     value: UiPreferences[K],
+  ) => void;
+  onSelectDarkPreset: (preset: Exclude<DarkThemePreset, 'custom'>) => void;
+  onSelectLightPreset: (preset: Exclude<LightThemePreset, 'custom'>) => void;
+  onUpdateThemeColor: (
+    mode: 'dark' | 'light',
+    key: keyof ThemeColors,
+    hex: string,
   ) => void;
   onClearAllChats: () => void;
   onFetchModels: (opts?: ModelsLookupOptions) => void;
@@ -113,7 +138,7 @@ const ACTIVE_NAV: Array<{
   {
     id: 'appearance',
     label: 'Appearance',
-    subtitle: 'Customize black & white monochrome theme and message density.',
+    subtitle: "Configure the assistant's visual theme and display preferences.",
     icon: Palette,
   },
   {
@@ -181,8 +206,34 @@ const SEARCH_INDEX: Array<{
   {
     tab: 'appearance',
     tabLabel: 'Appearance',
-    title: 'Theme',
-    description: 'Monochrome Dark, Monochrome Light, or System preference',
+    title: 'Conversation steps',
+    description: 'Default or verbose detail shown during a conversation',
+  },
+  {
+    tab: 'appearance',
+    tabLabel: 'Appearance',
+    title: 'Theme & Contrast',
+    description: 'System, Light, or Dark mode plus Default or Strong contrast',
+  },
+  {
+    tab: 'appearance',
+    tabLabel: 'Appearance',
+    title: 'Font & Font size',
+    description: 'UI font family and base text size (12px–16px)',
+  },
+  {
+    tab: 'appearance',
+    tabLabel: 'Appearance',
+    title: 'Dark Theme & Light Theme',
+    description:
+      'Preset (Monochrome, Dracula, Everforest, GitHub, One Dark), Background, Foreground, Accent, and Code Preview',
+  },
+  {
+    tab: 'appearance',
+    tabLabel: 'Appearance',
+    title: 'Conversation width',
+    description:
+      'Advanced Settings: Narrow, Default, Wide, or Fill layout width',
   },
   {
     tab: 'appearance',
@@ -248,7 +299,11 @@ export function SettingsModal({
   modelsError,
   fetchingModels,
   prefs,
+  effectiveIsDark,
   onUpdatePref,
+  onSelectDarkPreset,
+  onSelectLightPreset,
+  onUpdateThemeColor,
   onClearAllChats,
   onFetchModels,
   onClearModels,
@@ -261,6 +316,27 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmClearChats, setConfirmClearChats] = useState(false);
+
+  const activeThemeMode: 'dark' | 'light' = effectiveIsDark ? 'dark' : 'light';
+  const activeThemeTitle = effectiveIsDark ? 'Dark Theme' : 'Light Theme';
+  const activePresetValue = effectiveIsDark
+    ? prefs.darkThemePreset
+    : prefs.lightThemePreset;
+  const activeThemeColors = effectiveIsDark
+    ? prefs.darkThemeColors
+    : prefs.lightThemeColors;
+  const activeThemePresets = effectiveIsDark
+    ? Object.entries(DARK_THEME_PRESETS)
+    : Object.entries(LIGHT_THEME_PRESETS);
+
+  const handleSelectActivePreset = (value: string) => {
+    if (value === 'custom') return;
+    if (effectiveIsDark) {
+      onSelectDarkPreset(value as Exclude<DarkThemePreset, 'custom'>);
+    } else {
+      onSelectLightPreset(value as Exclude<LightThemePreset, 'custom'>);
+    }
+  };
 
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
@@ -782,7 +858,7 @@ export function SettingsModal({
                     <div>
                       <div className="text-sm font-medium">Thought blocks</div>
                       <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        Show thinking steps expanded or collapsed by default.
+                        Expand thinking steps while streaming (collapses when finished), or keep collapsed.
                       </p>
                     </div>
                     {renderSegmented<'expanded' | 'collapsed'>(
@@ -853,127 +929,374 @@ export function SettingsModal({
               </div>
             ) : activeTab === 'appearance' ? (
               <div className="space-y-6">
-                <section className="space-y-3">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider m-0" style={{ color: 'var(--text-muted)' }}>
-                    Monochrome Theme
+                {/* Chat display group */}
+                <section className="space-y-2">
+                  <h2 className="text-xs font-semibold m-0" style={{ color: 'var(--text-primary)' }}>
+                    Chat
                   </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div
+                    className="rounded-xl border divide-y"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div>
+                        <div className="text-sm font-medium">Conversation steps</div>
+                        <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          Choose how much detail is shown during a conversation.
+                        </p>
+                      </div>
+                      {renderSegmented<ConversationStepsPreference>(
+                        [
+                          { value: 'default', label: 'Default' },
+                          { value: 'verbose', label: 'Verbose' },
+                        ],
+                        prefs.conversationSteps,
+                        (val) => onUpdatePref('conversationSteps', val),
+                      )}
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div>
+                        <div className="text-sm font-medium">Message density</div>
+                        <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          Spacing between user and assistant turns.
+                        </p>
+                      </div>
+                      {renderSegmented<MessageDensity>(
+                        [
+                          { value: 'comfortable', label: 'Comfortable' },
+                          { value: 'compact', label: 'Compact' },
+                        ],
+                        prefs.density,
+                        (val) => onUpdatePref('density', val),
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Appearance group */}
+                <section className="space-y-2">
+                  <h2 className="text-xs font-semibold m-0" style={{ color: 'var(--text-primary)' }}>
+                    Appearance
+                  </h2>
+                  <div
+                    className="rounded-xl border divide-y"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="text-sm font-medium">Theme</span>
+                      <div
+                        className="inline-flex rounded-lg p-0.5 border"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        {(
+                          [
+                            { id: 'system', label: 'System theme', Icon: Monitor },
+                            { id: 'light', label: 'Light theme', Icon: Sun },
+                            { id: 'dark', label: 'Dark theme', Icon: Moon },
+                          ] as Array<{
+                            id: ThemePreference;
+                            label: string;
+                            Icon: typeof Monitor;
+                          }>
+                        ).map(({ id, label, Icon }) => {
+                          const selected = prefs.theme === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              aria-label={label}
+                              aria-pressed={selected}
+                              onClick={() => onUpdatePref('theme', id)}
+                              className="inline-flex items-center justify-center rounded-md w-8 h-7 cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: selected
+                                  ? 'var(--bg-elevated)'
+                                  : 'transparent',
+                                color: selected
+                                  ? 'var(--text-primary)'
+                                  : 'var(--text-muted)',
+                                border: selected
+                                  ? '1px solid var(--border-strong)'
+                                  : '1px solid transparent',
+                              }}
+                            >
+                              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="text-sm font-medium">Contrast</span>
+                      {renderSegmented<ContrastPreference>(
+                        [
+                          { value: 'default', label: 'Default' },
+                          { value: 'strong', label: 'Strong' },
+                        ],
+                        prefs.contrast,
+                        (val) => onUpdatePref('contrast', val),
+                      )}
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <label htmlFor="app-font-select" className="text-sm font-medium">
+                        Font
+                      </label>
+                      <select
+                        id="app-font-select"
+                        value={prefs.fontFamily}
+                        onChange={(e) =>
+                          onUpdatePref(
+                            'fontFamily',
+                            e.target.value as FontFamilyPreference,
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border text-xs min-h-[32px] min-w-[140px]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <option value="inter">Inter</option>
+                        <option value="system">System Sans</option>
+                        <option value="mono">Monospace</option>
+                      </select>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <label htmlFor="app-font-size-select" className="text-sm font-medium">
+                        Font size
+                      </label>
+                      <select
+                        id="app-font-size-select"
+                        value={String(prefs.fontSize)}
+                        onChange={(e) =>
+                          onUpdatePref(
+                            'fontSize',
+                            Number(e.target.value) as FontSizePreference,
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg border text-xs min-h-[32px] min-w-[140px]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {[12, 13, 14, 15, 16].map((sz) => (
+                          <option key={sz} value={String(sz)}>
+                            {sz}px
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Dark Theme / Light Theme group */}
+                <section className="space-y-2">
+                  <h2 className="text-xs font-semibold m-0" style={{ color: 'var(--text-primary)' }}>
+                    {activeThemeTitle}
+                  </h2>
+                  <div
+                    className="rounded-xl border divide-y"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between gap-4 px-4 py-3"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <label htmlFor="app-theme-preset" className="text-sm font-medium">
+                        Preset
+                      </label>
+                      <select
+                        id="app-theme-preset"
+                        value={activePresetValue}
+                        onChange={(e) => handleSelectActivePreset(e.target.value)}
+                        className="px-3 py-1.5 rounded-lg border text-xs min-h-[32px] min-w-[140px]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {activeThemePresets.map(([key, def]) => (
+                          <option key={key} value={key}>
+                            {def.label}
+                          </option>
+                        ))}
+                        {activePresetValue === 'custom' && (
+                          <option value="custom">Custom</option>
+                        )}
+                      </select>
+                    </div>
+
                     {(
                       [
                         {
-                          id: 'dark',
-                          title: 'Dark',
-                          desc: 'High-contrast black & charcoal surface.',
+                          key: 'background',
+                          id: 'app-color-bg',
+                          label: 'Background',
+                          value: activeThemeColors.background,
                         },
                         {
-                          id: 'light',
-                          title: 'Light',
-                          desc: 'Clean white & light gray monochrome.',
+                          key: 'foreground',
+                          id: 'app-color-fg',
+                          label: 'Foreground',
+                          value: activeThemeColors.foreground,
                         },
                         {
-                          id: 'system',
-                          title: 'System',
-                          desc: 'Follow your macOS / browser theme.',
+                          key: 'accent',
+                          id: 'app-color-accent',
+                          label: 'Accent',
+                          value: activeThemeColors.accent,
                         },
-                      ] as Array<{ id: ThemePreference; title: string; desc: string }>
-                    ).map((opt) => {
-                      const selected = prefs.theme === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => onUpdatePref('theme', opt.id)}
-                          className="p-3.5 rounded-xl border text-left cursor-pointer transition-colors"
+                      ] as Array<{
+                        key: keyof ThemeColors;
+                        id: string;
+                        label: string;
+                        value: string;
+                      }>
+                    ).map((item) => (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-4 px-4 py-3"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <label htmlFor={item.id} className="text-sm font-medium">
+                          {item.label}
+                        </label>
+                        <label
+                          htmlFor={item.id}
+                          className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-mono cursor-pointer min-h-[32px]"
                           style={{
-                            backgroundColor: selected
-                              ? 'var(--bg-elevated)'
-                              : 'transparent',
-                            borderColor: selected
-                              ? 'var(--accent)'
-                              : 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
                           }}
                         >
-                          <div className="text-sm font-medium">{opt.title}</div>
-                          <div
-                            className="text-xs mt-1"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            {opt.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
+                          <input
+                            id={item.id}
+                            type="color"
+                            value={item.value}
+                            onChange={(e) =>
+                              onUpdateThemeColor(
+                                activeThemeMode,
+                                item.key,
+                                e.target.value,
+                              )
+                            }
+                            className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer rounded"
+                          />
+                          <span>{item.value}</span>
+                        </label>
+                      </div>
+                    ))}
+
+                    <details
+                      className="thought-details px-4 py-2.5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <summary
+                        className="inline-flex items-center gap-1.5 text-xs font-medium select-none min-h-[28px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <span>Code Preview</span>
+                        <ChevronDown
+                          className="thought-chevron w-3.5 h-3.5"
+                          aria-hidden="true"
+                        />
+                      </summary>
+                      <div className="pt-2">
+                        <CodeViewer
+                          language="python"
+                          code={`def greet(name: str, count: int = 1) -> str:\n    # Live code theme preview\n    return f"Hello {name}!" * count`}
+                        />
+                      </div>
+                    </details>
                   </div>
                 </section>
 
-                <div className="flex items-center justify-between gap-4 py-2 border-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div>
-                    <div className="text-sm font-medium">Message density</div>
-                    <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      Spacing between user and assistant turns.
-                    </p>
+                {/* Advanced Settings (Chat Layout) */}
+                <details open className="thought-details space-y-2.5">
+                  <summary
+                    className="inline-flex items-center gap-1.5 text-xs font-medium select-none cursor-pointer min-h-[28px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <span>Advanced Settings</span>
+                    <ChevronDown
+                      className="thought-chevron w-3.5 h-3.5"
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div className="space-y-2 pt-1">
+                    <h2 className="text-xs font-semibold m-0" style={{ color: 'var(--text-primary)' }}>
+                      Chat Layout
+                    </h2>
+                    <div
+                      className="rounded-xl border divide-y"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-4 px-4 py-3"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div>
+                          <div className="text-sm font-medium">Conversation width</div>
+                          <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                            Configure the maximum width of the conversation panel.
+                          </p>
+                        </div>
+                        {renderSegmented<ConversationWidthPreference>(
+                          [
+                            { value: 'narrow', label: 'Narrow' },
+                            { value: 'default', label: 'Default' },
+                            { value: 'wide', label: 'Wide' },
+                            { value: 'fill', label: 'Fill' },
+                          ],
+                          prefs.conversationWidth,
+                          (val) => onUpdatePref('conversationWidth', val),
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  {renderSegmented<MessageDensity>(
-                    [
-                      { value: 'comfortable', label: 'Comfortable' },
-                      { value: 'compact', label: 'Compact' },
-                    ],
-                    prefs.density,
-                    (val) => onUpdatePref('density', val),
-                  )}
-                </div>
-
-                <section className="space-y-2">
-                  <div className="text-sm font-medium">Status color rules</div>
-                  <p className="text-xs m-0" style={{ color: 'var(--text-muted)' }}>
-                    The interface stays black &amp; white; colors are reserved strictly for live states:
-                  </p>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: 'var(--status-calling)' }}
-                        aria-hidden="true"
-                      />
-                      Calling / Running
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: 'var(--status-error)' }}
-                        aria-hidden="true"
-                      />
-                      Failed
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: 'var(--status-success)' }}
-                        aria-hidden="true"
-                      />
-                      Success
-                    </span>
-                  </div>
-                </section>
+                </details>
               </div>
             ) : activeTab === 'models' ? (
               <div className="space-y-5">

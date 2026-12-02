@@ -8,20 +8,28 @@ export type LightBotPart = LightBotMessage['parts'][number];
 interface MessagePartProps {
   part: LightBotPart;
   defaultThoughtsOpen: boolean;
+  forceThoughtsOpen: boolean;
+  isMessageStreaming: boolean;
 }
 
 /**
  * Antigravity-style modular message part renderer.
  * Future parts (tool calls, steps, artifacts) plug into this switch.
  */
-export function MessagePart({ part, defaultThoughtsOpen }: MessagePartProps) {
+export function MessagePart({
+  part,
+  defaultThoughtsOpen,
+  forceThoughtsOpen,
+  isMessageStreaming,
+}: MessagePartProps) {
   switch (part.type) {
     case 'reasoning':
       return (
         <ThoughtBlock
           text={part.text}
-          isStreaming={part.state === 'streaming'}
+          isStreaming={part.state === 'streaming' && isMessageStreaming}
           defaultOpen={defaultThoughtsOpen}
+          forceOpen={forceThoughtsOpen}
         />
       );
     case 'text':

@@ -1,6 +1,11 @@
 import { ArrowDown, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { MessageDensity } from '../types/config';
+import { CONVERSATION_WIDTH_CLASS } from '../hooks/usePreferences';
+import type {
+  ConversationStepsPreference,
+  ConversationWidthPreference,
+  MessageDensity,
+} from '../types/config';
 import { type LightBotMessage, MessagePart } from './MessagePart';
 
 interface MessageListProps {
@@ -8,6 +13,8 @@ interface MessageListProps {
   status: 'submitted' | 'streaming' | 'ready' | 'error';
   error: Error | undefined;
   defaultThoughtsOpen: boolean;
+  conversationSteps: ConversationStepsPreference;
+  conversationWidth: ConversationWidthPreference;
   autoScroll: boolean;
   density: MessageDensity;
   onRetry: () => void;
@@ -25,6 +32,8 @@ export function MessageList({
   status,
   error,
   defaultThoughtsOpen,
+  conversationSteps,
+  conversationWidth,
   autoScroll,
   density,
   onRetry,
@@ -67,7 +76,7 @@ export function MessageList({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 py-6"
       >
-        <div className="max-w-3xl mx-auto">
+        <div className={`${CONVERSATION_WIDTH_CLASS[conversationWidth]} mx-auto`}>
           {messages.length === 0 ? (
             <div className="flex flex-col items-center text-center py-20 px-4">
               <h2 className="text-xl font-semibold tracking-tight mb-2">
@@ -117,11 +126,12 @@ export function MessageList({
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div
-                        className="max-w-[82%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap border"
+                        className="max-w-[82%] px-4 py-2.5 rounded-2xl leading-relaxed whitespace-pre-wrap border"
                         style={{
                           backgroundColor: 'var(--bg-user)',
                           borderColor: 'var(--border-subtle)',
                           color: 'var(--text-primary)',
+                          fontSize: 'var(--font-size-base)',
                         }}
                       >
                         {userText}
@@ -130,13 +140,22 @@ export function MessageList({
                   );
                 }
 
+                const stepCount = message.parts.filter(
+                  (p) => p.type === 'reasoning' || p.type === 'text',
+                ).length;
+
                 return (
                   <article key={message.id} className="min-w-0">
                     <div
-                      className="text-xs font-medium mb-1.5"
+                      className="text-xs font-medium mb-1.5 flex items-center gap-2"
                       style={{ color: 'var(--text-muted)' }}
                     >
-                      LightBot
+                      <span>LightBot</span>
+                      {conversationSteps === 'verbose' && stepCount > 0 && (
+                        <span className="opacity-65 font-normal">
+                          · {stepCount} {stepCount === 1 ? 'part' : 'parts'}
+                        </span>
+                      )}
                     </div>
 
                     {message.parts.map((part, pIdx) => (
@@ -144,6 +163,8 @@ export function MessageList({
                         key={`${message.id}-${pIdx}`}
                         part={part}
                         defaultThoughtsOpen={defaultThoughtsOpen}
+                        forceThoughtsOpen={conversationSteps === 'verbose'}
+                        isMessageStreaming={isLast && isGenerating}
                       />
                     ))}
 
