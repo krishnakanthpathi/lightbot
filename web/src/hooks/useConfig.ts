@@ -6,6 +6,16 @@ export interface ModelsLookupOptions {
   apiKey?: string;
 }
 
+async function readJsonSafe(res: Response): Promise<Record<string, unknown> | null> {
+  const text = await res.text();
+  if (!text.trim()) return null;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 export function useConfig() {
   const [config, setConfig] = useState<BotConfig | null>(null);
   const [loading, setLoading] = useState(true);
@@ -19,11 +29,13 @@ export function useConfig() {
     setError(null);
     try {
       const res = await fetch('/api/config');
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+      const data = await readJsonSafe(res);
+      if (!res.ok || !data) {
+        throw new Error(
+          (data?.error as string) || `HTTP ${res.status} ${res.statusText}`.trim(),
+        );
       }
-      setConfig(data as BotConfig);
+      setConfig(data as unknown as BotConfig);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed loading config');
     } finally {
@@ -41,11 +53,13 @@ export function useConfig() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await readJsonSafe(res);
+    if (!res.ok || !data) {
+      throw new Error(
+        (data?.error as string) || `HTTP ${res.status} ${res.statusText}`.trim(),
+      );
     }
-    const updated = data as BotConfig;
+    const updated = data as unknown as BotConfig;
     setConfig(updated);
     return updated;
   }, []);
@@ -61,7 +75,7 @@ export function useConfig() {
     try {
       const hasOverride =
         Boolean(opts?.baseUrl?.trim()) || Boolean(opts?.apiKey?.trim());
-      const res = await fetch(
+      let res = await fetch(
         '/api/models',
         hasOverride
           ? {
@@ -74,11 +88,22 @@ export function useConfig() {
             }
           : { method: 'GET' },
       );
-      const data = await res.json();
-      if (data.error) {
+
+      // Older lightbot binaries only expose GET /api/models and return 405 on POST.
+      if (hasOverride && res.status === 405) {
+        res = await fetch('/api/models', { method: 'GET' });
+      }
+
+      const data = await readJsonSafe(res);
+      if (!res.ok) {
+        throw new Error(
+          (data?.error as string) || `HTTP ${res.status} ${res.statusText}`.trim(),
+        );
+      }
+      if (data?.error) {
         setModelsError(String(data.error));
       }
-      setAvailableModels(Array.isArray(data.models) ? data.models : []);
+      setAvailableModels(Array.isArray(data?.models) ? (data.models as string[]) : []);
     } catch (err) {
       setAvailableModels([]);
       setModelsError(err instanceof Error ? err.message : 'Failed listing models');
