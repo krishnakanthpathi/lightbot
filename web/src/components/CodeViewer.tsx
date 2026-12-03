@@ -170,7 +170,7 @@ export function CodeViewer({ code, language }: CodeViewerProps) {
           </div>
         )}
 
-        <pre className="m-0 p-3 flex-1 min-w-0 bg-transparent border-0 overflow-visible">
+        <pre className="m-0 p-3 flex-1 min-w-max bg-transparent border-0 overflow-visible">
           <code className="hljs block bg-transparent p-0 border-0 font-mono whitespace-pre">
             {highlighted}
           </code>

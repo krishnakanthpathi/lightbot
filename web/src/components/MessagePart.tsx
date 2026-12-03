@@ -1,4 +1,5 @@
 import type { UIMessage } from 'ai';
+import { memo } from 'react';
 import { MarkdownText } from './MarkdownText';
 import { ThoughtBlock } from './ThoughtBlock';
 
@@ -16,7 +17,7 @@ interface MessagePartProps {
  * Antigravity-style modular message part renderer.
  * Future parts (tool calls, steps, artifacts) plug into this switch.
  */
-export function MessagePart({
+export const MessagePart = memo(function MessagePart({
   part,
   defaultThoughtsOpen,
   forceThoughtsOpen,
@@ -36,10 +37,10 @@ export function MessagePart({
       return (
         <MarkdownText
           text={part.text}
-          isStreaming={part.state === 'streaming'}
+          isStreaming={part.state === 'streaming' && isMessageStreaming}
         />
       );
     default:
       return null;
   }
-}
+});

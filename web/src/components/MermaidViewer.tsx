@@ -1,11 +1,24 @@
 import DOMPurify from 'dompurify';
 import { Check, Code2, Copy, GitBranch } from 'lucide-react';
 import mermaid from 'mermaid';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CodeViewer } from './CodeViewer';
 
 let renderQueue: Promise<void> = Promise.resolve();
 let renderSeq = 0;
+
+const MAX_SVG_CACHE = 80;
+const svgRenderCache = new Map<string, string>();
+
+function setCachedSvg(key: string, svg: string) {
+  if (svgRenderCache.size >= MAX_SVG_CACHE && !svgRenderCache.has(key)) {
+    const oldestKey = svgRenderCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      svgRenderCache.delete(oldestKey);
+    }
+  }
+  svgRenderCache.set(key, svg);
+}
 
 function readIsDarkMode(): boolean {
   const explicit = document.documentElement.getAttribute('data-theme');
@@ -103,17 +116,23 @@ interface MermaidViewerProps {
   isStreaming?: boolean;
 }
 
-export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps) {
+export const MermaidViewer = memo(function MermaidViewer({
+  code,
+  isStreaming = false,
+}: MermaidViewerProps) {
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '_');
   const isDark = useEffectiveDarkMode();
 
-  const [view, setView] = useState<'diagram' | 'code'>('diagram');
-  const [svgMarkup, setSvgMarkup] = useState<string>('');
-  const [renderError, setRenderError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
   const canvasRef = useRef<HTMLDivElement>(null);
   const cleanCode = code.replace(/\n$/, '').trim();
+  const cacheKey = `${isDark ? 'd' : 'l'}:${cleanCode}`;
+
+  const [view, setView] = useState<'diagram' | 'code'>('diagram');
+  const [svgMarkup, setSvgMarkup] = useState<string>(() =>
+    cleanCode ? svgRenderCache.get(cacheKey) ?? '' : '',
+  );
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -121,6 +140,15 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
       setSvgMarkup('');
       setRenderError(null);
       return;
+    }
+
+    if (!isStreaming) {
+      const cached = svgRenderCache.get(cacheKey);
+      if (cached) {
+        setSvgMarkup(cached);
+        setRenderError(null);
+        return;
+      }
     }
 
     const timer = window.setTimeout(() => {
@@ -132,8 +160,17 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
             securityLevel: 'strict',
             suppressErrorRendering: true,
             htmlLabels: false,
-            flowchart: { htmlLabels: false },
-            class: { htmlLabels: false },
+            flowchart: { htmlLabels: false, useMaxWidth: false },
+            sequence: { useMaxWidth: false },
+            class: { htmlLabels: false, useMaxWidth: false },
+            state: { useMaxWidth: false },
+            er: { useMaxWidth: false },
+            gantt: { useMaxWidth: false },
+            journey: { useMaxWidth: false },
+            pie: { useMaxWidth: false },
+            gitGraph: { useMaxWidth: false },
+            c4: { useMaxWidth: false },
+            architecture: { useMaxWidth: false },
             theme: 'base',
             themeVariables: getMonochromeThemeVariables(isDark),
           });
@@ -141,6 +178,7 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
           const parsed = await mermaid.parse(cleanCode, { suppressErrors: true });
           if (!parsed) {
             if (!cancelled && !isStreaming) {
+              setSvgMarkup('');
               setRenderError('Invalid Mermaid diagram syntax.');
             }
             return;
@@ -152,6 +190,9 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
           const sanitized = DOMPurify.sanitize(svg, {
             USE_PROFILES: { svg: true, svgFilters: true },
           });
+          if (!isStreaming) {
+            setCachedSvg(cacheKey, sanitized);
+          }
           if (!cancelled) {
             setSvgMarkup(sanitized);
             setRenderError(null);
@@ -159,6 +200,7 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
         })
         .catch((err) => {
           if (!cancelled && !isStreaming) {
+            setSvgMarkup('');
             setRenderError(
               err instanceof Error ? err.message : 'Failed to render Mermaid diagram',
             );
@@ -170,7 +212,26 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cleanCode, isDark, isStreaming, reactId]);
+  }, [cacheKey, cleanCode, isDark, isStreaming, reactId]);
+
+  useLayoutEffect(() => {
+    const svgEl = canvasRef.current?.querySelector('svg');
+    if (!svgEl) return;
+
+    // Ensure wide diagrams keep their natural viewBox width so .mermaid-canvas can scroll horizontally.
+    svgEl.style.maxWidth = 'none';
+    const vb = svgEl.getAttribute('viewBox');
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        const wAttr = svgEl.getAttribute('width');
+        if (!wAttr || wAttr.includes('%')) {
+          svgEl.setAttribute('width', String(Math.ceil(parts[2])));
+          svgEl.setAttribute('height', String(Math.ceil(parts[3])));
+        }
+      }
+    }
+  }, [svgMarkup, view]);
 
   const handleCopy = async () => {
     try {
@@ -278,7 +339,7 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
 
       {view === 'code' ? (
         <pre
-          className="m-0 p-3 overflow-x-auto text-[13px] leading-[1.55] font-mono whitespace-pre"
+          className="m-0 p-3 overflow-auto max-h-[70vh] text-[13px] leading-[1.55] font-mono whitespace-pre"
           style={{
             backgroundColor: 'var(--code-bg)',
             color: 'var(--code-fg)',
@@ -289,7 +350,7 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
       ) : svgMarkup ? (
         <div
           ref={canvasRef}
-          className="mermaid-canvas p-4 overflow-x-auto"
+          className="mermaid-canvas p-4 overflow-auto max-h-[70vh]"
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
       ) : renderError ? (
@@ -313,4 +374,4 @@ export function MermaidViewer({ code, isStreaming = false }: MermaidViewerProps)
       )}
     </div>
   );
-}
+});

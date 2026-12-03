@@ -49,7 +49,8 @@ export function MessageList({
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distance < 96;
     stickToBottomRef.current = nearBottom;
-    setShowJumpButton(!nearBottom);
+    const shouldShow = !nearBottom;
+    setShowJumpButton((prev) => (prev === shouldShow ? prev : shouldShow));
   };
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
