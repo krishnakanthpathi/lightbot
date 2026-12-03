@@ -19,29 +19,40 @@ import {
   X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import type { ModelsLookupOptions } from '../hooks/useConfig';
+import type { ModelsLookupOptions, ModelsLookupResult } from '../hooks/useConfig';
 import {
   DARK_THEME_PRESETS,
   LIGHT_THEME_PRESETS,
 } from '../hooks/usePreferences';
-import type {
-  BotConfig,
-  ConfigPatch,
-  ContrastPreference,
-  ConversationStepsPreference,
-  ConversationWidthPreference,
-  DarkThemePreset,
-  FontFamilyPreference,
-  FontSizePreference,
-  LightThemePreset,
-  MessageDensity,
-  PresetName,
-  SendShortcut,
-  ThemeColors,
-  ThemePreference,
-  UiPreferences,
+import {
+  type BotConfig,
+  type ConfigPatch,
+  type ContrastPreference,
+  type ConversationStepsPreference,
+  type ConversationWidthPreference,
+  type DarkThemePreset,
+  type FontFamilyPreference,
+  type FontSizePreference,
+  type LightThemePreset,
+  type McpRefreshResult,
+  type McpServerConfigPayload,
+  type MessageDensity,
+  type ModelCapabilities,
+  PERMISSION_PRESETS,
+  type PermissionPreset,
+  type PresetName,
+  QUESTION_BOX_MULTI_HINT,
+  QUESTION_BOX_PROMPT_HINT,
+  type SendShortcut,
+  type ThemeColors,
+  type ThemePreference,
+  type ToolsPatch,
+  type ToolsStateResponse,
+  type UiPreferences,
 } from '../types/config';
 import { CodeViewer } from './CodeViewer';
+import { EndpointOverrideSection } from './EndpointOverrideSection';
+import { ToolsSettingsTab } from './ToolsSettingsTab';
 
 type SettingsTab =
   | 'general'
@@ -59,6 +70,7 @@ interface SettingsModalProps {
   initialTab?: SettingsTab;
   config: BotConfig | null;
   availableModels: string[];
+  modelCapabilities: Record<string, ModelCapabilities>;
   modelsError: string | null;
   fetchingModels: boolean;
   prefs: UiPreferences;
@@ -76,8 +88,19 @@ interface SettingsModalProps {
   ) => void;
   onClearAllChats: () => void;
   onFetchModels: (opts?: ModelsLookupOptions) => void;
+  onLookupModels: (opts?: ModelsLookupOptions) => Promise<ModelsLookupResult>;
   onClearModels: () => void;
   onSaveConfig: (patch: ConfigPatch) => Promise<BotConfig>;
+  toolsState: ToolsStateResponse | null;
+  toolsLoading: boolean;
+  toolsSaving: boolean;
+  toolsError: string | null;
+  onRefreshTools: () => Promise<void>;
+  onUpdateTools: (patch: ToolsPatch) => Promise<ToolsStateResponse>;
+  onRefreshMcp: (target: {
+    id?: string;
+    server?: McpServerConfigPayload;
+  }) => Promise<McpRefreshResult>;
   onClose: () => void;
 }
 
@@ -159,6 +182,12 @@ const ACTIVE_NAV: Array<{
     subtitle: 'Keyboard shortcuts available across the workspace.',
     icon: Keyboard,
   },
+  {
+    id: 'tools',
+    label: 'Tools',
+    subtitle: 'Configure prebuilt tools, workspace scope, approval, and MCP servers.',
+    icon: Wrench,
+  },
 ];
 
 const UPCOMING_NAV: Array<{
@@ -167,7 +196,6 @@ const UPCOMING_NAV: Array<{
   step: string;
   icon: typeof Wrench;
 }> = [
-  { id: 'tools', label: 'Tools', step: 'Next step', icon: Wrench },
   { id: 'skills', label: 'Skills', step: 'Next step', icon: Sparkles },
   { id: 'memory', label: 'Memory', step: 'Next step', icon: Database },
   { id: 'gateways', label: 'Gateways', step: 'Next step', icon: Plug },
@@ -262,6 +290,18 @@ const SEARCH_INDEX: Array<{
   {
     tab: 'models',
     tabLabel: 'Models',
+    title: 'Vision model (Images)',
+    description: 'Dedicated vision model, primary vision toggle, and optional custom URL/key',
+  },
+  {
+    tab: 'models',
+    tabLabel: 'Models',
+    title: 'Voice input model (STT / Whisper)',
+    description: 'Speech-to-text transcription model and optional custom URL/key',
+  },
+  {
+    tab: 'models',
+    tabLabel: 'Models',
     title: 'API key & Fallback models',
     description: 'Authentication key and fallback model chain',
   },
@@ -278,16 +318,40 @@ const SEARCH_INDEX: Array<{
     description: 'Maximum conversation turns sent to the model',
   },
   {
+    tab: 'general',
+    tabLabel: 'General',
+    title: 'Global Permissions & Permission preset',
+    description: 'Request Review, Default, Auto, or Turbo tool approval rules',
+  },
+  {
     tab: 'chat',
     tabLabel: 'Chat & Prompt',
-    title: 'System prompt',
-    description: 'Base instruction sent before conversation messages',
+    title: 'System prompt & Question Box hint',
+    description: 'Base instruction sent before conversation messages, including ask_question guidance',
   },
   {
     tab: 'shortcuts',
     tabLabel: 'Shortcuts',
     title: 'Keyboard shortcuts',
     description: 'Toggle sidebar, open settings, send message, close modal',
+  },
+  {
+    tab: 'tools',
+    tabLabel: 'Tools',
+    title: 'Prebuilt tools & per-tool toggles',
+    description: 'Enable or disable Files, Terminal, Web, and Utility tools individually',
+  },
+  {
+    tab: 'tools',
+    tabLabel: 'Tools',
+    title: 'MCP servers & individual MCP tools',
+    description: 'Connect stdio or HTTP MCP servers, refresh tool lists, and switch tools on/off',
+  },
+  {
+    tab: 'tools',
+    tabLabel: 'Tools',
+    title: 'Workspace directory & tool approval',
+    description: 'Set workspace root folder and confirmation prompt for file edits/commands',
   },
 ];
 
@@ -296,6 +360,7 @@ export function SettingsModal({
   initialTab = 'general',
   config,
   availableModels,
+  modelCapabilities,
   modelsError,
   fetchingModels,
   prefs,
@@ -306,8 +371,16 @@ export function SettingsModal({
   onUpdateThemeColor,
   onClearAllChats,
   onFetchModels,
+  onLookupModels,
   onClearModels,
   onSaveConfig,
+  toolsState,
+  toolsLoading,
+  toolsSaving,
+  toolsError,
+  onRefreshTools,
+  onUpdateTools,
+  onRefreshMcp,
   onClose,
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -342,6 +415,15 @@ export function SettingsModal({
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [primaryModelVision, setPrimaryModelVision] = useState(false);
+  const [visionModel, setVisionModel] = useState('');
+  const [visionBaseUrl, setVisionBaseUrl] = useState('');
+  const [visionApiKey, setVisionApiKey] = useState('');
+  const [clearVisionKey, setClearVisionKey] = useState(false);
+  const [voiceModel, setVoiceModel] = useState('');
+  const [voiceBaseUrl, setVoiceBaseUrl] = useState('');
+  const [voiceApiKey, setVoiceApiKey] = useState('');
+  const [clearVoiceKey, setClearVoiceKey] = useState(false);
   const [fallbacks, setFallbacks] = useState('');
   const [temperature, setTemperature] = useState('0.2');
   const [historyTurns, setHistoryTurns] = useState('12');
@@ -359,14 +441,24 @@ export function SettingsModal({
       setConfirmClearChats(false);
       setSavedNotice(false);
       setSaveError(null);
+      void onRefreshTools();
       if (config) {
-        setBaseUrl(config.openai_base_url);
-        setModel(config.openai_model);
+        setBaseUrl(config.openai_base_url ?? '');
+        setModel(config.openai_model ?? '');
         setApiKey('');
-        setFallbacks(config.fallback_models.join(', '));
-        setTemperature(String(Number(config.temperature.toFixed(2))));
-        setHistoryTurns(String(config.history_turns));
-        setSystemPrompt(config.system_prompt);
+        setPrimaryModelVision(Boolean(config.primary_model_vision));
+        setVisionModel(config.vision_model ?? '');
+        setVisionBaseUrl(config.vision_base_url ?? '');
+        setVisionApiKey('');
+        setClearVisionKey(false);
+        setVoiceModel(config.voice_model ?? '');
+        setVoiceBaseUrl(config.voice_base_url ?? '');
+        setVoiceApiKey('');
+        setClearVoiceKey(false);
+        setFallbacks((config.fallback_models ?? []).join(', '));
+        setTemperature(String(Number((config.temperature ?? 0.2).toFixed(2))));
+        setHistoryTurns(String(config.history_turns ?? 12));
+        setSystemPrompt(config.system_prompt ?? '');
       }
       dialog.showModal();
     } else if (!open && dialog.open) {
@@ -398,8 +490,10 @@ export function SettingsModal({
   const applyPresetLocally = async (presetId: PresetName) => {
     const preset = PRESET_CARDS.find((p) => p.id === presetId);
     if (!preset) return;
+    const presetVision = presetId === 'openai';
     setBaseUrl(preset.url);
     setModel(preset.model);
+    setPrimaryModelVision(presetVision);
     setFallbacks(preset.fallbacks);
     setSavedNotice(false);
     setSaveError(null);
@@ -417,6 +511,7 @@ export function SettingsModal({
       await onSaveConfig({
         openai_base_url: preset.url,
         openai_model: preset.model,
+        primary_model_vision: presetVision,
         ...(nextKey ? { openai_api_key: nextKey } : {}),
         fallback_models: preset.fallbacks
           .split(',')
@@ -441,7 +536,15 @@ export function SettingsModal({
   };
 
   const handleSelectModelChip = async (selectedModel: string) => {
+    const detected = modelCapabilities[selectedModel]?.vision;
+    const nextPrimaryVision =
+      detected !== undefined
+        ? detected
+        : selectedModel === model
+          ? primaryModelVision
+          : false;
     setModel(selectedModel);
+    setPrimaryModelVision(nextPrimaryVision);
     setSavedNotice(false);
     setSaveError(null);
     setSaving(true);
@@ -449,6 +552,7 @@ export function SettingsModal({
       await onSaveConfig({
         openai_base_url: baseUrl.trim(),
         openai_model: selectedModel,
+        primary_model_vision: nextPrimaryVision,
         ...(apiKey.trim() ? { openai_api_key: apiKey.trim() } : {}),
       });
       setSavedNotice(true);
@@ -472,6 +576,21 @@ export function SettingsModal({
         openai_base_url: baseUrl.trim(),
         openai_model: model.trim(),
         ...(apiKey.trim() ? { openai_api_key: apiKey.trim() } : {}),
+        primary_model_vision: primaryModelVision,
+        vision_model: visionModel.trim(),
+        vision_base_url: visionBaseUrl.trim(),
+        ...(clearVisionKey
+          ? { clear_vision_api_key: true }
+          : visionApiKey.trim()
+            ? { vision_api_key: visionApiKey.trim() }
+            : {}),
+        voice_model: voiceModel.trim(),
+        voice_base_url: voiceBaseUrl.trim(),
+        ...(clearVoiceKey
+          ? { clear_voice_api_key: true }
+          : voiceApiKey.trim()
+            ? { voice_api_key: voiceApiKey.trim() }
+            : {}),
         fallback_models: fallbacks
           .split(',')
           .map((s) => s.trim())
@@ -481,6 +600,10 @@ export function SettingsModal({
         system_prompt: systemPrompt,
       });
       setApiKey('');
+      setVisionApiKey('');
+      setClearVisionKey(false);
+      setVoiceApiKey('');
+      setClearVoiceKey(false);
       setSavedNotice(true);
       window.setTimeout(() => setSavedNotice(false), 2200);
     } catch (err) {
@@ -492,21 +615,39 @@ export function SettingsModal({
 
   const hasBackendEdits = useMemo(() => {
     if (!config) return false;
-    const savedTemp = String(Number(config.temperature.toFixed(2)));
+    const savedTemp = String(Number((config.temperature ?? 0.2).toFixed(2)));
     return (
-      baseUrl.trim() !== config.openai_base_url ||
-      model.trim() !== config.openai_model ||
-      apiKey.trim().length > 0 ||
-      fallbacks !== config.fallback_models.join(', ') ||
+      (baseUrl ?? '').trim() !== (config.openai_base_url ?? '') ||
+      (model ?? '').trim() !== (config.openai_model ?? '') ||
+      (apiKey ?? '').trim().length > 0 ||
+      primaryModelVision !== Boolean(config.primary_model_vision) ||
+      (visionModel ?? '').trim() !== (config.vision_model ?? '') ||
+      (visionBaseUrl ?? '').trim() !== (config.vision_base_url ?? '') ||
+      (visionApiKey ?? '').trim().length > 0 ||
+      clearVisionKey ||
+      (voiceModel ?? '').trim() !== (config.voice_model ?? '') ||
+      (voiceBaseUrl ?? '').trim() !== (config.voice_base_url ?? '') ||
+      (voiceApiKey ?? '').trim().length > 0 ||
+      clearVoiceKey ||
+      fallbacks !== (config.fallback_models ?? []).join(', ') ||
       temperature !== savedTemp ||
-      historyTurns !== String(config.history_turns) ||
-      systemPrompt !== config.system_prompt
+      historyTurns !== String(config.history_turns ?? 12) ||
+      systemPrompt !== (config.system_prompt ?? '')
     );
   }, [
     config,
     baseUrl,
     model,
     apiKey,
+    primaryModelVision,
+    visionModel,
+    visionBaseUrl,
+    visionApiKey,
+    clearVisionKey,
+    voiceModel,
+    voiceBaseUrl,
+    voiceApiKey,
+    clearVoiceKey,
     fallbacks,
     temperature,
     historyTurns,
@@ -826,6 +967,66 @@ export function SettingsModal({
               )
             ) : activeTab === 'general' ? (
               <div className="space-y-6">
+                <section className="space-y-4">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider m-0" style={{ color: 'var(--text-muted)' }}>
+                    Global Permissions
+                  </h2>
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 py-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div>
+                      <label htmlFor="global-permission-preset" className="text-sm font-medium">
+                        Permission preset
+                      </label>
+                      <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Controls the actions the agent can take (`ask_question` always asks in chat).
+                      </p>
+                    </div>
+                    <select
+                      id="global-permission-preset"
+                      value={toolsState?.config.permission_preset ?? 'default'}
+                      disabled={toolsSaving || !toolsState}
+                      onChange={(e) =>
+                        void onUpdateTools({
+                          permission_preset: e.target.value as PermissionPreset,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer min-h-[32px]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {PERMISSION_PRESETS.map((p) => (
+                        <option key={p.value} value={p.value}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div>
+                      <div className="text-sm font-medium">Tool permissions &amp; Question Box</div>
+                      <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Configure file/terminal tools, `ask_question`, and MCP servers.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('tools')}
+                      className="px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer min-h-[30px]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Open
+                    </button>
+                  </div>
+                </section>
+
                 <section className="space-y-4">
                   <h2 className="text-xs font-semibold uppercase tracking-wider m-0" style={{ color: 'var(--text-muted)' }}>
                     Input Box
@@ -1300,6 +1501,20 @@ export function SettingsModal({
               </div>
             ) : activeTab === 'models' ? (
               <div className="space-y-5">
+                {config && config.supports_multimodal === false && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl border text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--status-error)',
+                      color: 'var(--status-error)',
+                    }}
+                  >
+                    The running LightBot backend is an older build without vision &amp; voice support. Restart the backend with <code>cargo run -- serve</code> to apply these settings.
+                  </div>
+                )}
+
                 <section className="space-y-2.5">
                   <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
                     Provider Presets
@@ -1393,10 +1608,18 @@ export function SettingsModal({
                     list="dashboard-models-list"
                     value={model}
                     onChange={(e) => {
-                      setModel(e.target.value);
+                      const nextModel = e.target.value;
+                      setModel(nextModel);
+                      const detected = modelCapabilities[nextModel.trim()]?.vision;
+                      if (detected !== undefined) {
+                        setPrimaryModelVision(detected);
+                      }
                       setSavedNotice(false);
                     }}
                     placeholder="Bonsai-2:2b"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     className="w-full px-3 py-2 rounded-lg border text-sm"
                     style={{
                       backgroundColor: 'var(--bg-elevated)',
@@ -1419,30 +1642,78 @@ export function SettingsModal({
                   )}
                   {availableModels.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
-                      {availableModels.slice(0, 12).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => void handleSelectModelChip(m)}
-                          className="px-2.5 py-1 rounded-md text-[11px] border cursor-pointer min-h-[26px]"
-                          style={{
-                            backgroundColor:
-                              model === m ? 'var(--accent)' : 'var(--bg-elevated)',
-                            color:
-                              model === m
-                                ? 'var(--accent-contrast)'
-                                : 'var(--text-primary)',
-                            borderColor:
-                              model === m
-                                ? 'var(--accent)'
-                                : 'var(--border-subtle)',
-                          }}
-                        >
-                          {m}
-                        </button>
-                      ))}
+                      {availableModels.slice(0, 12).map((m) => {
+                        const supportsVision = modelCapabilities[m]?.vision === true;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => void handleSelectModelChip(m)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] border cursor-pointer min-h-[26px]"
+                            style={{
+                              backgroundColor:
+                                model === m ? 'var(--accent)' : 'var(--bg-elevated)',
+                              color:
+                                model === m
+                                  ? 'var(--accent-contrast)'
+                                  : 'var(--text-primary)',
+                              borderColor:
+                                model === m
+                                  ? 'var(--accent)'
+                                  : 'var(--border-subtle)',
+                            }}
+                          >
+                            <span>{m}</span>
+                            {supportsVision && (
+                              <span className="opacity-75 text-[10px]">· Vision</span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+
+                  <div className="mt-2.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="cfg-primary-vision"
+                        type="checkbox"
+                        checked={primaryModelVision}
+                        onChange={(e) => {
+                          setPrimaryModelVision(e.target.checked);
+                          setSavedNotice(false);
+                        }}
+                        aria-describedby="cfg-primary-vision-help"
+                        className="w-4 h-4 cursor-pointer"
+                      />
+                      <label
+                        htmlFor="cfg-primary-vision"
+                        className="text-xs font-medium cursor-pointer"
+                      >
+                        Primary model supports vision (images)
+                      </label>
+                      {modelCapabilities[model.trim()]?.vision !== undefined && (
+                        <span
+                          className="text-[11px] px-1.5 py-0.5 rounded border"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {modelCapabilities[model.trim()]?.vision
+                            ? 'Detected: Vision'
+                            : 'Detected: Text-only'}
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      id="cfg-primary-vision-help"
+                      className="text-[11px] mt-1 m-0"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Auto-detected on OpenRouter and Ollama. Enable manually for OpenAI, Groq, or custom vision models if no separate Vision model is configured below.
+                    </p>
+                  </div>
                 </div>
 
                 <div>
@@ -1540,6 +1811,84 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
+
+                <EndpointOverrideSection
+                  idPrefix="vision"
+                  title="Vision Model (Images)"
+                  description="Optional dedicated model used automatically whenever a message contains images. Leave blank to use the Primary Model (when vision is enabled)."
+                  modelLabel="Vision Model"
+                  modelPlaceholder="e.g. llama-3.2-vision, qwen2.5vl:7b, gpt-4o-mini"
+                  modelValue={visionModel}
+                  onModelChange={(val) => {
+                    setVisionModel(val);
+                    setSavedNotice(false);
+                  }}
+                  baseUrlValue={visionBaseUrl}
+                  onBaseUrlChange={(val) => {
+                    setVisionBaseUrl(val);
+                    setSavedNotice(false);
+                  }}
+                  apiKeyValue={visionApiKey}
+                  onApiKeyChange={(val) => {
+                    setVisionApiKey(val);
+                    if (val.trim()) setClearVisionKey(false);
+                    setSavedNotice(false);
+                  }}
+                  hasSavedKey={Boolean(config?.has_vision_api_key)}
+                  maskedSavedKey={config?.masked_vision_api_key ?? '(unset)'}
+                  clearKeyPending={clearVisionKey}
+                  onToggleClearKey={() => {
+                    setClearVisionKey((prev) => !prev);
+                    setVisionApiKey('');
+                    setSavedNotice(false);
+                  }}
+                  fallbackModels={availableModels}
+                  fallbackCapabilities={modelCapabilities}
+                  badgeForModel={(_, caps) => (caps?.vision ? 'Vision' : null)}
+                  primaryBaseUrl={baseUrl}
+                  primaryApiKey={apiKey}
+                  onLookupModels={onLookupModels}
+                />
+
+                <EndpointOverrideSection
+                  idPrefix="voice"
+                  title="Voice Input Model (Speech-to-Text)"
+                  description="Transcribes microphone audio via /audio/transcriptions before sending plain text to your chat model. Leave blank to keep voice input disabled."
+                  modelLabel="Voice (STT) Model"
+                  modelPlaceholder="e.g. whisper-large-v3-turbo, whisper-1"
+                  modelValue={voiceModel}
+                  onModelChange={(val) => {
+                    setVoiceModel(val);
+                    setSavedNotice(false);
+                  }}
+                  baseUrlValue={voiceBaseUrl}
+                  onBaseUrlChange={(val) => {
+                    setVoiceBaseUrl(val);
+                    setSavedNotice(false);
+                  }}
+                  apiKeyValue={voiceApiKey}
+                  onApiKeyChange={(val) => {
+                    setVoiceApiKey(val);
+                    if (val.trim()) setClearVoiceKey(false);
+                    setSavedNotice(false);
+                  }}
+                  hasSavedKey={Boolean(config?.has_voice_api_key)}
+                  maskedSavedKey={config?.masked_voice_api_key ?? '(unset)'}
+                  clearKeyPending={clearVoiceKey}
+                  onToggleClearKey={() => {
+                    setClearVoiceKey((prev) => !prev);
+                    setVoiceApiKey('');
+                    setSavedNotice(false);
+                  }}
+                  fallbackModels={availableModels}
+                  fallbackCapabilities={modelCapabilities}
+                  badgeForModel={(id, caps) =>
+                    caps?.audio || /whisper|transcribe/i.test(id) ? 'STT' : null
+                  }
+                  primaryBaseUrl={baseUrl}
+                  primaryApiKey={apiKey}
+                  onLookupModels={onLookupModels}
+                />
               </div>
             ) : activeTab === 'chat' ? (
               <div className="space-y-5">
@@ -1572,26 +1921,63 @@ export function SettingsModal({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <label htmlFor="cfg-system" className="text-sm font-medium">
                       System prompt
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSystemPrompt(
-                          'You are LightBot, a minimal, clear AI assistant.\nGive short, direct answers in plain simple English unless asked for more detail.',
+                    <div className="flex items-center gap-1.5">
+                      {(() => {
+                        const hasAskHint = systemPrompt.includes('ask_question');
+                        const hasMultiHint = systemPrompt.includes('is_multi_select');
+                        const hasFullHint = hasAskHint && hasMultiHint;
+                        const hintToAppend = hasAskHint
+                          ? QUESTION_BOX_MULTI_HINT
+                          : QUESTION_BOX_PROMPT_HINT;
+                        return (
+                          <button
+                            type="button"
+                            disabled={hasFullHint}
+                            onClick={() => {
+                              setSystemPrompt((prev) =>
+                                prev.trim()
+                                  ? `${prev.trimEnd()}\n${hintToAppend}`
+                                  : hintToAppend,
+                              );
+                              setSavedNotice(false);
+                            }}
+                            className="text-xs px-2.5 py-1 rounded border cursor-pointer min-h-[28px] disabled:opacity-50 disabled:cursor-default"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              color: hasFullHint
+                                ? 'var(--status-success)'
+                                : 'var(--text-primary)',
+                            }}
+                          >
+                            {hasFullHint
+                              ? 'Question Box hint included'
+                              : hasAskHint
+                                ? 'Add multi-select hint'
+                                : 'Add Question Box hint'}
+                          </button>
                         );
-                        setSavedNotice(false);
-                      }}
-                      className="text-xs px-2.5 py-1 rounded border cursor-pointer min-h-[28px]"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      Reset default
-                    </button>
+                      })()}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSystemPrompt(
+                            `You are LightBot, a minimal, clear AI assistant.\nGive short, direct answers in plain simple English unless asked for more detail.\n${QUESTION_BOX_PROMPT_HINT}`,
+                          );
+                          setSavedNotice(false);
+                        }}
+                        className="text-xs px-2.5 py-1 rounded border cursor-pointer min-h-[28px]"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        Reset default
+                      </button>
+                    </div>
                   </div>
                   <textarea
                     id="cfg-system"
@@ -1608,6 +1994,9 @@ export function SettingsModal({
                       color: 'var(--text-primary)',
                     }}
                   />
+                  <p className="text-[11px] m-0 mt-1.5" style={{ color: 'var(--text-muted)' }}>
+                    Tip: Mention <code className="font-mono">ask_question</code> and <code className="font-mono">is_multi_select: true</code> here so the model opens single or multi-select Question Boxes instead of guessing.
+                  </p>
                 </div>
 
                 {config && (
@@ -1656,6 +2045,16 @@ export function SettingsModal({
                   </div>
                 ))}
               </div>
+            ) : activeTab === 'tools' ? (
+              <ToolsSettingsTab
+                toolsState={toolsState}
+                loading={toolsLoading}
+                saving={toolsSaving}
+                error={toolsError}
+                onRefreshAll={onRefreshTools}
+                onUpdateTools={onUpdateTools}
+                onRefreshMcp={onRefreshMcp}
+              />
             ) : (
               <div
                 className="p-5 rounded-xl border"

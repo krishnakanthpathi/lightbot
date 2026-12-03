@@ -5,6 +5,7 @@ mod brand;
 mod config;
 mod llm;
 mod server;
+mod tools;
 
 use crate::agent::{Agent, AgentEvent, AgentReply};
 use crate::config::AppConfig;
@@ -66,7 +67,7 @@ enum Commands {
 enum ConfigCmd {
     /// Show active endpoint, model, source file, and paths
     Show,
-    /// Update a field in config.json (url, model, key, fallbacks, temperature, history-turns, system-prompt, bind)
+    /// Update a field in config.json (url, model, key, fallbacks, temperature, history-turns, system-prompt, bind, primary-vision, vision-model, vision-url, vision-key, voice-model, voice-url, voice-key)
     Set {
         key: String,
         value: String,
@@ -180,6 +181,21 @@ fn print_config_summary(cfg: &AppConfig) {
     println!("  bind addr   : {}", cfg.bind_addr);
     println!("  url         : {}", cfg.openai_base_url);
     println!("  model       : {}", cfg.openai_model);
+    println!("  primary vis : {}", cfg.primary_model_vision);
+    println!(
+        "  vision mdl  : {}",
+        if cfg.vision_model.trim().is_empty() { "(unset)" } else { &cfg.vision_model }
+    );
+    if !cfg.vision_base_url.trim().is_empty() {
+        println!("  vision url  : {}", cfg.vision_base_url);
+    }
+    println!(
+        "  voice mdl   : {}",
+        if cfg.voice_model.trim().is_empty() { "(unset)" } else { &cfg.voice_model }
+    );
+    if !cfg.voice_base_url.trim().is_empty() {
+        println!("  voice url   : {}", cfg.voice_base_url);
+    }
     println!("  fallbacks   : {:?}", cfg.fallback_models);
     println!("  temperature : {}", cfg.temperature);
     println!("  history     : {} turns", cfg.history_turns);
@@ -406,6 +422,20 @@ async fn run_inline_stream(
                 print!("{chunk}");
                 let _ = io::stdout().flush();
             }
+            AgentEvent::ToolInputAvailable { tool_name, .. } => {
+                spinner_active.store(false, Ordering::Relaxed);
+                if is_tty {
+                    eprintln!("\r\x1b[2K[tool] {tool_name}");
+                }
+            }
+            AgentEvent::ToolOutputError { error_text, .. } => {
+                eprintln!("[tool error] {error_text}");
+            }
+            AgentEvent::ToolApprovalRequested { .. }
+            | AgentEvent::ToolOutputAvailable { .. }
+            | AgentEvent::ToolOutputDenied { .. }
+            | AgentEvent::FileChangesUpdated(_)
+            | AgentEvent::StepCompleted => {}
         })
         .await;
 

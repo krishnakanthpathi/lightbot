@@ -3,6 +3,9 @@
   "openai_base_url": "http://127.0.0.1:11434/v1",
   "openai_api_key": "ollama",
   "openai_model": "llama3.2",
+  "primary_model_vision": false,
+  "vision_model": "",
+  "voice_model": "",
   "fallback_models": [],
   "temperature": 0.2,
   "history_turns": 12

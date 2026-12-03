@@ -1,11 +1,14 @@
+import type { FileUIPart } from 'ai';
 import { ArrowDown, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CONVERSATION_WIDTH_CLASS } from '../hooks/usePreferences';
+import type { ReviewTarget, TurnFileChanges } from '../types/changes';
 import type {
   ConversationStepsPreference,
   ConversationWidthPreference,
   MessageDensity,
 } from '../types/config';
+import { FileChangesCard } from './FileChangesCard';
 import { type LightBotMessage, MessagePart } from './MessagePart';
 
 interface MessageListProps {
@@ -17,8 +20,12 @@ interface MessageListProps {
   conversationWidth: ConversationWidthPreference;
   autoScroll: boolean;
   density: MessageDensity;
+  activeReview?: ReviewTarget | null;
   onRetry: () => void;
   onSelectStarter: (prompt: string) => void;
+  onApproveTool?: (approvalId: string, approved: boolean) => void;
+  onAnswerQuestion?: (toolCallId: string, output: unknown) => void;
+  onOpenReview?: (target: ReviewTarget) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -26,6 +33,31 @@ const STARTER_PROMPTS = [
   'Compare Rust and TypeScript in 4 concise points.',
   'Solve 37 × 48 and show your reasoning.',
 ];
+
+function extractMessageFileChanges(message: LightBotMessage): TurnFileChanges | null {
+  for (let i = message.parts.length - 1; i >= 0; i -= 1) {
+    const part = message.parts[i];
+    if (part.type === 'data-file-changes' && part.data?.files?.length > 0) {
+      return part.data;
+    }
+  }
+  return null;
+}
+
+function findTurnPrompt(messages: LightBotMessage[], assistantIdx: number): string {
+  for (let i = assistantIdx - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (m.role !== 'user') continue;
+    const text = m.parts
+      .filter((p) => p.type === 'text')
+      .map((p) => p.text)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) return text;
+  }
+  return '';
+}
 
 export function MessageList({
   messages,
@@ -36,8 +68,12 @@ export function MessageList({
   conversationWidth,
   autoScroll,
   density,
+  activeReview,
   onRetry,
   onSelectStarter,
+  onApproveTool,
+  onAnswerQuestion,
+  onOpenReview,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -115,8 +151,11 @@ export function MessageList({
                 const isLast = idx === messages.length - 1;
                 const hasVisibleContent = message.parts.some(
                   (p) =>
-                    (p.type === 'text' || p.type === 'reasoning') &&
-                    p.text.trim().length > 0,
+                    ((p.type === 'text' || p.type === 'reasoning') &&
+                      p.text.trim().length > 0) ||
+                    p.type === 'dynamic-tool' ||
+                    p.type === 'data-file-changes' ||
+                    p.type.startsWith('tool-'),
                 );
 
                 if (isUser) {
@@ -124,10 +163,15 @@ export function MessageList({
                     .filter((p) => p.type === 'text')
                     .map((p) => p.text)
                     .join('\n');
+                  const userImages = message.parts.filter(
+                    (p): p is FileUIPart =>
+                      p.type === 'file' &&
+                      (p.mediaType.startsWith('image') || p.url.startsWith('data:image/')),
+                  );
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div
-                        className="max-w-[82%] px-4 py-2.5 rounded-2xl leading-relaxed whitespace-pre-wrap border"
+                        className="max-w-[82%] px-4 py-2.5 rounded-2xl leading-relaxed whitespace-pre-wrap border space-y-2"
                         style={{
                           backgroundColor: 'var(--bg-user)',
                           borderColor: 'var(--border-subtle)',
@@ -135,15 +179,35 @@ export function MessageList({
                           fontSize: 'var(--font-size-base)',
                         }}
                       >
-                        {userText}
+                        {userImages.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {userImages.map((img, i) => (
+                              <img
+                                key={`${message.id}-img-${i}`}
+                                src={img.url}
+                                alt={img.filename || 'Attached image'}
+                                className="max-h-56 max-w-[260px] rounded-xl object-contain border"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {userText && <div>{userText}</div>}
                       </div>
                     </div>
                   );
                 }
 
                 const stepCount = message.parts.filter(
-                  (p) => p.type === 'reasoning' || p.type === 'text',
+                  (p) =>
+                    p.type === 'reasoning' ||
+                    p.type === 'text' ||
+                    p.type === 'dynamic-tool' ||
+                    p.type.startsWith('tool-'),
                 ).length;
+
+                const fileChanges = extractMessageFileChanges(message);
+                const turnPrompt = fileChanges ? findTurnPrompt(messages, idx) : '';
 
                 return (
                   <article key={message.id} className="min-w-0">
@@ -166,8 +230,25 @@ export function MessageList({
                         defaultThoughtsOpen={defaultThoughtsOpen}
                         forceThoughtsOpen={conversationSteps === 'verbose'}
                         isMessageStreaming={isLast && isGenerating}
+                        onApproveTool={onApproveTool}
+                        onAnswerQuestion={onAnswerQuestion}
                       />
                     ))}
+
+                    {fileChanges && onOpenReview && (
+                      <FileChangesCard
+                        changes={fileChanges}
+                        activeReviewOpen={activeReview?.messageId === message.id}
+                        onOpenReview={(selectedPath) =>
+                          onOpenReview({
+                            messageId: message.id,
+                            turnPrompt,
+                            changes: fileChanges,
+                            selectedPath,
+                          })
+                        }
+                      />
+                    )}
 
                     {isLast && isGenerating && !hasVisibleContent && (
                       <div

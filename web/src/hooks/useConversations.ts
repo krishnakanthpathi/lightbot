@@ -32,8 +32,11 @@ function deriveTitle(messages: LightBotMessage[]): string {
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!raw) return DEFAULT_TITLE;
-  return raw.length > 44 ? `${raw.slice(0, 44).trimEnd()}…` : raw;
+  if (raw) {
+    return raw.length > 44 ? `${raw.slice(0, 44).trimEnd()}…` : raw;
+  }
+  const hasFile = firstUser.parts.some((p) => p.type === 'file');
+  return hasFile ? 'Image attachment' : DEFAULT_TITLE;
 }
 
 function loadConversations(): Conversation[] {
